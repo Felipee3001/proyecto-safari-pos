@@ -209,114 +209,208 @@ body {
 }
 
 /* ========================================================
-   📱 REGLAS RESPONSIVAS (MÓVIL / TABLET)
+   📱 REGLAS RESPONSIVAS EXACTAS (MÓVIL / TABLET MESERO)
    ======================================================== */
 @media (max-width: 992px) {
-    /* 1. Permitir scroll vertical natural en celular */
-    body {
+    /* 1. Permitir scroll vertical natural y bloquear desborde horizontal */
+    html body {
         height: auto !important;
         max-height: none !important;
+        min-height: 100vh !important;
         overflow-y: auto !important;
         overflow-x: hidden !important;
     }
 
-    /* 2. Barra superior flexible sin altura fija de 75px */
-    .navbar-simulador {
+    /* 🔒 Bloqueo estricto: respetar la vista oculta por JS */
+    html body #monitor-mesero-movil[style*="display: none"],
+    html body #monitor-mesero-movil[style*="display:none"],
+    html body #vista-mesero-tomar-pedido[style*="display: none"],
+    html body #vista-mesero-tomar-pedido[style*="display:none"] {
+        display: none !important;
+    }
+
+    /* 2. Barra superior adaptable y botones alineados */
+    html body .navbar-simulador {
         height: auto !important;
         min-height: auto !important;
         flex-direction: column !important;
         gap: 10px !important;
         text-align: center !important;
-        padding: 14px 12px !important;
+        padding: 12px !important;
+        box-sizing: border-box !important;
     }
 
-    .navbar-simulador .brand {
+    html body .navbar-simulador .brand {
         margin: 0 auto !important;
         font-size: 20px !important;
     }
 
-    .brand-link {
+    html body .brand-link {
         margin-right: 0 !important;
         justify-content: center !important;
     }
 
-    .nav-tabs,
-    .navbar-simulador > div {
+    html body .nav-tabs,
+    html body .nav-tabs > div,
+    html body .navbar-simulador > div {
         width: 100% !important;
         justify-content: center !important;
         flex-wrap: wrap !important;
         gap: 8px !important;
     }
 
-    .nav-tabs button,
-    .navbar-simulador button {
-        flex: 1 1 auto !important;
-        min-width: 140px !important;
-        padding: 10px 12px !important;
+    html body .nav-tabs button,
+    html body .navbar-simulador button {
+        flex: 1 1 45% !important;
+        min-width: 0 !important;
+        padding: 10px 8px !important;
         font-size: 13px !important;
+        margin: 0 !important;
     }
 
-    /* 3. Contenedores principales apilados en 1 columna y con altura libre */
-    #monitor-mesero-movil,
-    #vista-mesero-tomar-pedido {
+    /* 3. Vista 1: Despacho y Mesas (#monitor-mesero-movil) */
+    html body #monitor-mesero-movil:not([style*="none"]) {
+        display: block !important;
         height: auto !important;
         max-height: none !important;
         overflow: visible !important;
         padding: 10px !important;
-    }
-
-    #monitor-mesero-movil > div,
-    #monitor-mesero-movil > div > div {
-        height: auto !important;
-        overflow: visible !important;
-        flex-direction: column !important;
-    }
-
-    /* 4. Columnas de Pedidos Listos y Servidos en Mesa apiladas una debajo de otra */
-    #monitor-mesero-movil > div > div > div {
-        min-width: 100% !important;
         width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    html body #monitor-mesero-movil:not([style*="none"]) > div {
         height: auto !important;
         max-height: none !important;
-    }
-
-    /* 5. Tarjetas en 1 columna en móvil */
-    #lista-alertas-mesero,
-    #lista-mesas-consumo-mesero {
-        grid-template-columns: 1fr !important;
-        overflow-y: visible !important;
-    }
-
-    .mesero-alerta-vacia {
-        padding: 25px 15px !important;
-        margin: 10px auto !important;
-        font-size: 15px !important;
-    }
-
-    /* 6. Vista 2: Tomar Pedido en Mesa (Productos arriba, Comanda abajo) */
-    #vista-mesero-tomar-pedido > div {
-        display: flex !important;
-        flex-direction: column !important;
-        height: auto !important;
         overflow: visible !important;
+        width: 100% !important;
         gap: 14px !important;
     }
 
-    #vista-mesero-tomar-pedido > div > div {
+    /* Encabezado compacto */
+    html body #monitor-mesero-movil > div > div:first-child {
+        width: 100% !important;
+        padding: 14px 12px !important;
+    }
+
+    html body #monitor-mesero-movil h3 {
+        font-size: 18px !important;
+    }
+
+    /* Contenedor de las 2 columnas apilado en vertical */
+    html body #monitor-mesero-movil > div > div:nth-child(2) {
+        flex-direction: column !important;
+        width: 100% !important;
         height: auto !important;
         overflow: visible !important;
+        gap: 16px !important;
     }
 
-    #grid-productos-toma-mesero {
-        max-height: 360px !important;
-        grid-template-columns: repeat(2, 1fr) !important;
+    /* Cajas de Pedidos Listos y Servidos en Mesa al 100% */
+    html body #monitor-mesero-movil > div > div:nth-child(2) > div {
+        min-width: 0 !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding: 12px !important;
     }
 
-    #mesero-grid-zonas {
-        grid-template-columns: repeat(9, 1fr) !important;
+    /* Sobrescribe el !important en línea de #lista-alertas-mesero */
+    html body #lista-alertas-mesero,
+    html body #lista-mesas-consumo-mesero {
+        display: grid !important;
+        grid-template-columns: 1fr !important;
+        gap: 10px !important;
+        overflow-y: visible !important;
+        width: 100% !important;
     }
 
-    #mesero-grid-mesas {
-        grid-template-columns: repeat(6, 1fr) !important;
+    html body .mesero-alerta-vacia {
+        min-height: 120px !important;
+        padding: 18px 12px !important;
+        font-size: 14px !important;
+    }
+
+    /* 4. Vista 2: Tomar Pedido en Mesa (#vista-mesero-tomar-pedido) */
+    html body #vista-mesero-tomar-pedido:not([style*="none"]) {
+        display: block !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding: 10px !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    html body #vista-mesero-tomar-pedido:not([style*="none"]) > div {
+        display: flex !important;
+        flex-direction: column !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        gap: 16px !important;
+        width: 100% !important;
+    }
+
+    html body #vista-mesero-tomar-pedido > div > div {
+        width: 100% !important;
+        max-width: 100% !important;
+        height: auto !important;
+        max-height: none !important;
+        overflow: visible !important;
+        box-sizing: border-box !important;
+    }
+
+    /* Botones de categoría en 3 columnas iguales */
+    html body #vista-mesero-tomar-pedido > div > div:first-child > div:first-child {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+    }
+
+    html body .mesero-cat-pill {
+        padding: 8px 4px !important;
+        font-size: 12px !important;
+        text-align: center !important;
+        white-space: nowrap !important;
+        overflow: hidden !important;
+        text-overflow: ellipsis !important;
+    }
+
+    /* Productos en 2 columnas */
+    html body #grid-productos-toma-mesero {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 8px !important;
+        max-height: 340px !important;
+        overflow-y: auto !important;
+    }
+
+    /* Zonas (A-Z) en 7 columnas y Mesas en 4 columnas */
+    html body #mesero-grid-zonas {
+        display: grid !important;
+        grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+        gap: 4px !important;
+    }
+
+    html body #mesero-grid-mesas {
+        display: grid !important;
+        grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+        gap: 5px !important;
+    }
+}
+
+/* Ajuste extra para teléfonos angostos (< 576px) */
+@media (max-width: 576px) {
+    html body .nav-tabs button,
+    html body .navbar-simulador button {
+        flex: 1 1 100% !important;
+        width: 100% !important;
+    }
+
+    html body #mesero-grid-mesas {
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
     }
 }
