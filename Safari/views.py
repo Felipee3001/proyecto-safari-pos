@@ -510,9 +510,11 @@ def api_estado_general(request):
         })
 
     except Exception as e:
+        import traceback
         return JsonResponse({
             'status': 'error',
-            'message': str(e)
+            'message': str(e),
+            'linea': traceback.format_exc()
         }, status=500)
 
     
