@@ -448,7 +448,14 @@ div[class*="container"],
         overflow-x: hidden !important;
     }
 
-    html body #ventas {
+    /* 🔒 Garantiza que SOLO se vea la pestaña activa */
+    html body .view-content[style*="display: none"],
+    html body .view-content[style*="display:none"] {
+        display: none !important;
+    }
+
+    html body #ventas:not([style*="none"]) {
+        display: block !important;
         height: auto !important;
         max-height: none !important;
         overflow: visible !important;
@@ -458,7 +465,6 @@ div[class*="container"],
     html body #ventas .ventas-container {
         display: flex !important;
         flex-direction: column !important;
-        grid-template-columns: 1fr !important;
         gap: 18px !important;
         width: 100% !important;
         max-width: 100% !important;
@@ -503,7 +509,7 @@ div[class*="container"],
 
     html body #ventas .product-card {
         height: auto !important;
-        min-height: 115px !important;
+        min-height: 110px !important;
         padding: 12px 8px !important;
     }
 
@@ -522,9 +528,9 @@ div[class*="container"],
         height: auto !important;
         min-height: auto !important;
         flex-direction: column !important;
-        gap: 12px !important;
+        gap: 10px !important;
         text-align: center !important;
-        padding: 15px !important;
+        padding: 14px !important;
     }
 
     html body .navbar-simulador .brand {
@@ -549,11 +555,15 @@ div[class*="container"],
         width: 100% !important;
         margin: 0 !important;
         text-align: center !important;
-        padding: 12px 15px !important;
+        padding: 11px 15px !important;
         font-size: 14px !important;
     }
 
-    /* 2. Respetar SIEMPRE qué vista está oculta por JS (.view-content) */
+    /* 2. Control estricto de vistas: NUNCA mostrar una vista oculta */
+    html body .view-content[style*="none"] {
+        display: none !important;
+    }
+
     html body .view-content:not([style*="none"]) {
         display: block !important;
         height: auto !important;
@@ -561,27 +571,63 @@ div[class*="container"],
         overflow: visible !important;
     }
 
-    /* 3. Registro de Ventas apilado en móvil */
-    html body #ventas .ventas-container {
-        display: flex !important;
-        flex-direction: column !important;
-        gap: 18px !important;
-        height: auto !important;
-        max-height: none !important;
-        overflow: visible !important;
-    }
-
-    html body #ventas .catalog-section,
-    html body #ventas .cart-section {
+    /* 3. Estado de las Mesas (#mesas) en 3 columnas cómodas */
+    html body #mesas:not([style*="none"]) {
+        padding: 12px !important;
         width: 100% !important;
-        max-width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
+    html body #mesas .mesas-layout {
         height: auto !important;
         max-height: none !important;
         overflow: visible !important;
+        padding: 14px !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
     }
 
-    /* 4. Pantallas de Preparación (KDS) SOLO cuando #kds está abierto */
-    html body #kds:not([style*="none"]),
+    /* Barra de letras A - Z en 7 columnas */
+    html body #mesas div[style*="repeat(13"] {
+        display: grid !important;
+        grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+        gap: 5px !important;
+        width: 100% !important;
+    }
+
+    html body #mesas div[style*="repeat(13"] button {
+        padding: 7px 2px !important;
+        font-size: 11px !important;
+        min-width: 0 !important;
+    }
+
+    /* Grilla de mesas (captura tanto clases como estilos inline repeat(6) o repeat(8)) */
+    html body #mesas .grid-mesas,
+    html body #mesas div[style*="repeat(6"],
+    html body #mesas div[style*="repeat(8"] {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+        width: 100% !important;
+        max-height: none !important;
+        overflow-y: visible !important;
+    }
+
+    html body #mesas .mesa-card,
+    html body #mesas div[style*="repeat(6"] > div,
+    html body #mesas div[style*="repeat(8"] > div {
+        padding: 12px 6px !important;
+        min-width: 0 !important;
+        height: auto !important;
+    }
+
+    /* 4. Pantallas de Preparación (KDS) apiladas y ordenadas por columna */
+    html body #kds:not([style*="none"]) {
+        padding: 12px !important;
+        width: 100% !important;
+        box-sizing: border-box !important;
+    }
+
     html body #kds:not([style*="none"]) > div,
     html body #kds:not([style*="none"]) .kds-container {
         display: flex !important;
@@ -592,9 +638,8 @@ div[class*="container"],
         height: auto !important;
         max-height: none !important;
         overflow: visible !important;
-        padding: 12px !important;
-        gap: 18px !important;
-        box-sizing: border-box !important;
+        gap: 16px !important;
+        padding: 0 !important;
     }
 
     html body #kds .kds-column,
@@ -605,7 +650,7 @@ div[class*="container"],
         min-width: 0 !important;
         height: auto !important;
         max-height: none !important;
-        min-height: 180px !important;
+        min-height: 160px !important;
         overflow: visible !important;
         margin: 0 !important;
     }
@@ -621,55 +666,5 @@ div[class*="container"],
         gap: 12px !important;
         overflow-y: visible !important;
         width: 100% !important;
-    }
-
-    /* 5. Estado de las Mesas en móvil */
-    html body #mesas:not([style*="none"]),
-    html body #mesas .mesas-layout {
-        height: auto !important;
-        max-height: none !important;
-        overflow: visible !important;
-        padding: 12px !important;
-        width: 100% !important;
-        box-sizing: border-box !important;
-    }
-
-    html body #mesas div[style*="repeat(13"],
-    html body #barra-letras-mesas,
-    html body #zonas-mesas-bar {
-        display: grid !important;
-        grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
-        gap: 5px !important;
-        width: 100% !important;
-        overflow-x: hidden !important;
-    }
-
-    html body #mesas div[style*="repeat(13"] button,
-    html body #barra-letras-mesas button,
-    html body #zonas-mesas-bar button {
-        padding: 7px 2px !important;
-        font-size: 11px !important;
-        min-width: 0 !important;
-    }
-
-    html body #mesas .grid-mesas,
-    html body #grid-mesas-estado {
-        display: grid !important;
-        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-        gap: 10px !important;
-        width: 100% !important;
-        max-height: none !important;
-        overflow-y: visible !important;
-    }
-
-    html body #mesas .mesa-card,
-    html body #grid-mesas-estado > div {
-        padding: 14px 6px !important;
-        min-width: 0 !important;
-    }
-
-    html body #mesas .mesa-card h3,
-    html body #grid-mesas-estado h3 {
-        font-size: 16px !important;
     }
 }
