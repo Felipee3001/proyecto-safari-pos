@@ -3,7 +3,8 @@ import re
 from datetime import datetime
 from django.shortcuts import render, redirect
 from django.http import JsonResponse
-from django.views.decorators.csrf import csrf_exempt
+from django.views.decorators.csrf import ensure_csrf_cookie
+from functools import wraps
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
@@ -18,11 +19,30 @@ from .models import (
 )
 from .seeder import seed_database_if_empty
 
+def rol_requerido(roles_permitidos):
+    def decorator(view_func):
+        @wraps(view_func)
+        def _wrapped_view(request, *args, **kwargs):
+            if not request.user.is_authenticated:
+                if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
+                    return JsonResponse({'status': 'error', 'message': 'Sesión no iniciada.'}, status=401)
+                return redirect('login')
+            
+            rol_actual = request.session.get('usuario_rol', '')
+            # El Administrador siempre tiene acceso total
+            if rol_actual == 'Administrador' or rol_actual in roles_permitidos:
+                return view_func(request, *args, **kwargs)
+            
+            if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
+                return JsonResponse({'status': 'error', 'message': 'No tienes permisos para realizar esta acción.'}, status=403)
+            return redirect('login')
+        return _wrapped_view
+    return decorator
 
 # ========================================================
 # 🔑 CONTROL DE ACCESO (LOGIN)
 # ========================================================
-@csrf_exempt
+@ensure_csrf_cookie
 def login_view(request):
     def obtener_contexto_login(mensaje_error=None):
         contexto = {
@@ -499,7 +519,7 @@ def api_estado_general(request):
 # ========================================================
 # 📥 4. APIS OPERATIVAS DE CONTROL TRANSACCIONAL
 # ========================================================
-@csrf_exempt
+@ensure_csrf_cookie
 def guardar_pedido_view(request):
     if request.method != 'POST':
         return JsonResponse({
@@ -657,7 +677,7 @@ def guardar_pedido_view(request):
             'message': str(e)
         }, status=500)
 
-@csrf_exempt
+@ensure_csrf_cookie
 def api_kds_despachar(request):
     if request.method != 'POST':
         return JsonResponse({
@@ -729,7 +749,7 @@ def api_kds_despachar(request):
         'estado': pedido.estado
     })
 
-@csrf_exempt
+@ensure_csrf_cookie
 def api_mesero_entregar(request):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
@@ -794,7 +814,7 @@ def api_mesero_entregar(request):
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
-@csrf_exempt
+@ensure_csrf_cookie
 def toggle_mesa_view(request):
     if request.method != 'POST':
         return JsonResponse({
@@ -848,7 +868,7 @@ def toggle_mesa_view(request):
             'message': str(e)
         }, status=500)
     
-@csrf_exempt
+@ensure_csrf_cookie
 def cambiar_estado_pedido_view(request, pedido_id):
     if request.method != 'POST':
         return JsonResponse({
@@ -883,7 +903,7 @@ def cambiar_estado_pedido_view(request, pedido_id):
 # ========================================================
 # 📊 API: DATOS COMPLETOS PARA PANEL ADMINISTRATIVO
 # ========================================================
-@csrf_exempt
+@ensure_csrf_cookie
 def api_admin_datos(request):
     try:
         sesiones_activas = CajaSesion.objects.select_related('cajero').filter(estado__in=['ABIERTA', 'PAUSADA'])
@@ -971,7 +991,7 @@ def api_admin_datos(request):
 # ========================================================
 # 👥 API: CREAR, MODIFICAR, HABILITAR Y VISIBILIDAD EN LOGIN
 # ========================================================
-@csrf_exempt
+@ensure_csrf_cookie
 def api_empleados_crud(request):
     if request.method == 'GET':
         empleados = list(
@@ -1189,7 +1209,7 @@ def api_empleados_crud(request):
 # 🍔 API: PRODUCTOS
 # ========================================================
 
-@csrf_exempt
+@ensure_csrf_cookie
 def api_productos_crud(request):
     if request.method == 'POST':
         data = json.loads(request.body)
@@ -1277,7 +1297,7 @@ def api_productos_crud(request):
 # ========================================================
 # 🍽️ API: MESAS
 # ========================================================
-@csrf_exempt
+@ensure_csrf_cookie
 def api_mesas_crud(request):
     if request.method == 'GET':
         try:
@@ -1393,7 +1413,7 @@ def api_mesas_crud(request):
 # ========================================================
 # 💳 API: FIADOS (CREAR CONSUMO, EDITAR, LIQUIDAR Y ELIMINAR)
 # ========================================================
-@csrf_exempt
+@ensure_csrf_cookie
 def api_fiados_crud(request):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
@@ -1514,7 +1534,7 @@ def _obtener_usuario_jornada(request, rol_param=''):
     return usuarios['CAJA']
 
 
-@csrf_exempt
+@ensure_csrf_cookie
 def abrir_caja_api(request):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
@@ -1578,7 +1598,7 @@ def abrir_caja_api(request):
         return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
 
-@csrf_exempt
+@ensure_csrf_cookie
 def cerrar_caja_api(request):
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
@@ -1690,7 +1710,7 @@ def cerrar_caja_api(request):
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
     
-@csrf_exempt
+@ensure_csrf_cookie
 def verificar_estado_caja_api(request):
     """Retorna el estado real de la jornada de cada estación sincronizado con abrir_caja_api."""
     rol_param = str(request.GET.get('rol', '')).strip()
@@ -1720,7 +1740,7 @@ def verificar_estado_caja_api(request):
         'bloqueado_por_turno_completado': False
     })
 
-@csrf_exempt
+@ensure_csrf_cookie
 def pausar_caja_api(request):
     """Alterna el estado entre ABIERTA y PAUSADA únicamente para la estación que lo presiona."""
     if request.method != 'POST':
@@ -1757,7 +1777,7 @@ def pausar_caja_api(request):
 # ========================================================
 # 🎯 API: SEGMENTACIÓN POR USUARIO (GUARDADO EN MYSQL)
 # ========================================================
-@csrf_exempt
+@ensure_csrf_cookie
 def api_segmentacion_terminal(request):
     if request.method == 'POST':
         try:
