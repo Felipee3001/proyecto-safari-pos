@@ -317,14 +317,23 @@ body {
         padding: 12px !important;
     }
 
-    /* Sobrescribe el !important en línea de #lista-alertas-mesero */
+    /* Contenedores de tarjetas en columna única al 100% de ancho */
     html body #lista-alertas-mesero,
     html body #lista-mesas-consumo-mesero {
-        display: grid !important;
-        grid-template-columns: 1fr !important;
-        gap: 10px !important;
-        overflow-y: visible !important;
+        display: flex !important;
+        flex-direction: column !important;
         width: 100% !important;
+        gap: 14px !important;
+        overflow-y: visible !important;
+    }
+
+    /* Tarjetas individuales ocupan todo el ancho */
+    html body #lista-alertas-mesero > div,
+    html body #lista-mesas-consumo-mesero > div {
+        width: 100% !important;
+        max-width: 100% !important;
+        min-width: 0 !important;
+        box-sizing: border-box !important;
     }
 
     html body .mesero-alerta-vacia {
