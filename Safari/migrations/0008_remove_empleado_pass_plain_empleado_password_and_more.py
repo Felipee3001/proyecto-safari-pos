@@ -18,7 +18,23 @@ def sincronizar_esquema_seguro(apps, schema_editor):
                 "ALTER TABLE Safari_empleado ADD COLUMN password varchar(128) NOT NULL DEFAULT 'safari2026';"
             )
 
-        # 2. Revisar columnas de Safari_segmentacionterminal
+        # 2. Revisar columnas de Safari_detallepedido
+        cursor.execute("SHOW COLUMNS FROM Safari_detallepedido;")
+        cols_detalle = {row[0] for row in cursor.fetchall()}
+
+        if 'categoria' in cols_detalle:
+            cursor.execute("ALTER TABLE Safari_detallepedido DROP COLUMN categoria;")
+
+        if 'categoria_id' not in cols_detalle:
+            cursor.execute(
+                "ALTER TABLE Safari_detallepedido ADD COLUMN categoria_id bigint NULL;"
+            )
+            cursor.execute(
+                "ALTER TABLE Safari_detallepedido ADD CONSTRAINT Safari_detallepedido_categoria_id_fk "
+                "FOREIGN KEY (categoria_id) REFERENCES Safari_categoria (id);"
+            )
+
+        # 3. Revisar columnas de Safari_segmentacionterminal
         cursor.execute("SHOW COLUMNS FROM Safari_segmentacionterminal;")
         cols_seg = {row[0] for row in cursor.fetchall()}
 
@@ -45,6 +61,11 @@ class Migration(migrations.Migration):
                     field=models.CharField(default='safari2026', max_length=128),
                     preserve_default=False,
                 ),
+                migrations.AlterField(
+                    model_name='detallepedido',
+                    name='categoria',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, to='Safari.categoria'),
+                ),
                 migrations.RemoveField(
                     model_name='segmentacionterminal',
                     name='categorias',
@@ -53,11 +74,6 @@ class Migration(migrations.Migration):
             database_operations=[
                 migrations.RunPython(sincronizar_esquema_seguro, migrations.RunPython.noop),
             ],
-        ),
-        migrations.AlterField(
-            model_name='detallepedido',
-            name='categoria',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, to='Safari.categoria'),
         ),
         migrations.AddField(
             model_name='segmentacionterminal',
