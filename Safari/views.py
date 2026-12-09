@@ -3,6 +3,7 @@ import re
 from datetime import datetime
 from django.shortcuts import render, redirect
 from django.http import JsonResponse
+from django.http import HttpResponseForbidden
 from django.views.decorators.csrf import ensure_csrf_cookie
 from functools import wraps
 from django.contrib.auth import authenticate, login, logout
@@ -19,18 +20,7 @@ from .models import (
 )
 from .seeder import seed_database_if_empty
 
-def _redirigir_segun_rol(rol):
-    if rol == 'Administrador':
-        return redirect('admin_panel')
-    elif rol in ['Cocinero', 'Cocina']:
-        return redirect('kds')
-    elif rol == 'Mesero':
-        return redirect('mesero_panel')
-    elif rol == 'Cajero':
-        return redirect('ventas')
-    return redirect('login')
-
-def rol_requerido(roles_permitidos, estricto=False):
+def rol_requerido(roles_permitidos):
     def decorator(view_func):
         @wraps(view_func)
         def _wrapped_view(request, *args, **kwargs):
@@ -40,21 +30,17 @@ def rol_requerido(roles_permitidos, estricto=False):
                 return redirect('login')
 
             rol_actual = str(request.session.get('usuario_rol', '')).strip()
-
-            # Si estricto=True, ni siquiera el Administrador puede entrar por URL a KDS/Ventas/Mesero
-            if estricto:
-                tiene_permiso = rol_actual in roles_permitidos
-            else:
-                tiene_permiso = (rol_actual == 'Administrador' or rol_actual in roles_permitidos)
-
-            if tiene_permiso:
+            if rol_actual == 'Administrador' or rol_actual in roles_permitidos:
                 return view_func(request, *args, **kwargs)
 
             if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
                 return JsonResponse({'status': 'error', 'message': 'No tienes permisos para acceder a este módulo.'}, status=403)
 
-            # Si intentó cambiar la URL manualmente, lo devuelve a su panel correspondiente
-            return _redirigir_segun_rol(rol_actual)
+            return HttpResponseForbidden(
+                "<h2 style='font-family:sans-serif;text-align:center;margin-top:50px;'>"
+                "⛔ Acceso Denegado: Tu rol no tiene permisos para ver esta pantalla."
+                "</h2>"
+            )
         return _wrapped_view
     return decorator
 
@@ -191,7 +177,7 @@ def logout_view(request):
 # 💸 2. VISTAS PRINCIPALES DE INTERFAZ OPERATIVA
 # ========================================================
 
-@rol_requerido(['Cajero', 'Administrador'], estricto=True)
+@login_required
 @ensure_csrf_cookie
 def ventas_view(request):
     productos = Producto.objects.filter(activo=True)
@@ -200,6 +186,8 @@ def ventas_view(request):
         estado__in=['PENDIENTE', 'PREPARACION']
     )
     rol_sesion = request.session.get('usuario_rol', 'Cajero')
+    if request.path == '/ventas/' and rol_sesion in ['Cocinero', 'Cocina', 'Mesero']:
+        rol_sesion = 'Cajero'
     return render(request, 'prototipo.html', {
         'productos': productos,
         'mesas': mesas,
@@ -207,7 +195,7 @@ def ventas_view(request):
         'usuario_rol_django': rol_sesion
     })
 
-@rol_requerido(['Cocinero', 'Cocina'], estricto=True)
+@login_required
 @ensure_csrf_cookie
 def kds_view(request):
     productos = Producto.objects.filter(activo=True)
@@ -222,7 +210,7 @@ def kds_view(request):
         'usuario_rol_django': 'Cocinero'
     })
 
-@rol_requerido(['Mesero'], estricto=True)
+@login_required
 @ensure_csrf_cookie
 def mesero_view(request):
     """Renderiza la terminal móvil para los meseros."""
@@ -232,7 +220,7 @@ def mesero_view(request):
         {'usuario_rol_django': 'Mesero'}
     )
 
-@rol_requerido(['Administrador'], estricto=True)
+@rol_requerido(['Administrador'])
 @ensure_csrf_cookie
 def admin_view(request):
     seed_database_if_empty()
