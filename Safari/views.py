@@ -20,7 +20,7 @@ from .models import (
 )
 from .seeder import seed_database_if_empty
 
-def rol_requerido(roles_permitidos):
+def rol_requerido(roles_permitidos, estricto=False):
     def decorator(view_func):
         @wraps(view_func)
         def _wrapped_view(request, *args, **kwargs):
@@ -30,16 +30,20 @@ def rol_requerido(roles_permitidos):
                 return redirect('login')
 
             rol_actual = str(request.session.get('usuario_rol', '')).strip()
-            if rol_actual == 'Administrador' or rol_actual in roles_permitidos:
+            tiene_permiso = (rol_actual in roles_permitidos) if estricto else (rol_actual == 'Administrador' or rol_actual in roles_permitidos)
+
+            if tiene_permiso:
                 return view_func(request, *args, **kwargs)
 
             if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
                 return JsonResponse({'status': 'error', 'message': 'No tienes permisos para acceder a este módulo.'}, status=403)
 
             return HttpResponseForbidden(
-                "<h2 style='font-family:sans-serif;text-align:center;margin-top:50px;'>"
-                "⛔ Acceso Denegado: Tu rol no tiene permisos para ver esta pantalla."
-                "</h2>"
+                "<div style='font-family:sans-serif;text-align:center;margin-top:80px;'>"
+                "<h1 style='color:#C0392B;'>⛔ 403 - Acceso Denegado</h1>"
+                "<p style='color:#475569;font-size:16px;'>Tu rol actual (<strong>" + rol_actual + "</strong>) no tiene permisos para acceder a esta ruta.</p>"
+                "<button onclick='window.history.back()' style='padding:10px 20px;background:#2C3E50;color:white;border:none;border-radius:6px;cursor:pointer;font-weight:bold;'>⬅️ Volver a mi panel</button>"
+                "</div>"
             )
         return _wrapped_view
     return decorator
@@ -177,7 +181,7 @@ def logout_view(request):
 # 💸 2. VISTAS PRINCIPALES DE INTERFAZ OPERATIVA
 # ========================================================
 
-@login_required
+@rol_requerido(['Cajero', 'Administrador'], estricto=True)
 @ensure_csrf_cookie
 def ventas_view(request):
     productos = Producto.objects.filter(activo=True)
@@ -186,8 +190,6 @@ def ventas_view(request):
         estado__in=['PENDIENTE', 'PREPARACION']
     )
     rol_sesion = request.session.get('usuario_rol', 'Cajero')
-    if request.path == '/ventas/' and rol_sesion in ['Cocinero', 'Cocina', 'Mesero']:
-        rol_sesion = 'Cajero'
     return render(request, 'prototipo.html', {
         'productos': productos,
         'mesas': mesas,
@@ -195,7 +197,7 @@ def ventas_view(request):
         'usuario_rol_django': rol_sesion
     })
 
-@login_required
+@rol_requerido(['Cocinero', 'Cocina'], estricto=True)
 @ensure_csrf_cookie
 def kds_view(request):
     productos = Producto.objects.filter(activo=True)
@@ -210,7 +212,7 @@ def kds_view(request):
         'usuario_rol_django': 'Cocinero'
     })
 
-@login_required
+@rol_requerido(['Mesero'], estricto=True)
 @ensure_csrf_cookie
 def mesero_view(request):
     """Renderiza la terminal móvil para los meseros."""
@@ -220,7 +222,7 @@ def mesero_view(request):
         {'usuario_rol_django': 'Mesero'}
     )
 
-@rol_requerido(['Administrador'])
+@rol_requerido(['Administrador'], estricto=True)
 @ensure_csrf_cookie
 def admin_view(request):
     seed_database_if_empty()
