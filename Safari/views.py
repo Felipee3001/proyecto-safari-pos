@@ -1,11 +1,11 @@
 import json
 import re
 from datetime import datetime
-from django.shortcuts import render, redirect
-from django.http import JsonResponse
-from django.http import HttpResponseForbidden
-from django.views.decorators.csrf import ensure_csrf_cookie
 from functools import wraps
+from django.shortcuts import render, redirect
+from django.http import JsonResponse, HttpResponseForbidden
+from django.views.decorators.csrf import ensure_csrf_cookie
+from django.core.cache import cache
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
@@ -19,6 +19,7 @@ from .models import (
     Pedido, DetallePedido, CajaSesion, CuadraturaDetalle, SegmentacionTerminal
 )
 from .seeder import seed_database_if_empty
+
 
 def rol_requerido(roles_permitidos, estricto=False):
     def decorator(view_func):
@@ -53,17 +54,19 @@ def rol_requerido(roles_permitidos, estricto=False):
 # ========================================================
 @ensure_csrf_cookie
 def login_view(request):
-    def obtener_contexto_login(mensaje_error=None):
+    def obtener_contexto_login(mensaje_error=None, segundos_bloqueo=0, usuario_bloqueado=''):
         contexto = {
             'empleados_login': list(
                 Empleado.objects.filter(mostrar_en_login=True).order_by('id')
-            )
+            ),
+            'segundos_bloqueo': segundos_bloqueo,
+            'usuario_bloqueado': usuario_bloqueado
         }
         if mensaje_error:
             contexto['error'] = mensaje_error
         return contexto
 
-    # 1. REPARADOR AUTOMÁTICO DE USUARIOS (Solo crea si NO existen y protege al Admin)
+    # 1. REPARADOR AUTOMÁTICO DE USUARIOS
     if request.method == 'GET':
         usuarios_maestros = [
             ('admin.safari', 'admin2026', 'Administrador', 'Administrador General'),
@@ -83,7 +86,7 @@ def login_view(request):
                 Empleado.objects.create(
                     nombre=nombre,
                     user=username,
-                    password=password,  # Se cifra automáticamente en save()
+                    password=password,
                     rol=rol,
                     activo=True,
                     mostrar_en_login=True
@@ -96,10 +99,11 @@ def login_view(request):
                     empleado_obj.activo = True
                     empleado_obj.save()
 
-    # 2. PROCESAMIENTO DEL LOGIN
+    # 2. PROCESAMIENTO DEL LOGIN CON LÍMITE DE 3 INTENTOS
     if request.method == 'POST':
         user_input = request.POST.get('username', '').strip().lower()
         pass_input = request.POST.get('password', '').strip()
+
         if not re.fullmatch(r'[a-z0-9._-]{1,100}', user_input):
             return render(
                 request,
@@ -109,6 +113,27 @@ def login_view(request):
                 ),
                 status=400
             )
+
+        # Claves de caché por usuario
+        clave_intentos = f"login_intentos_{user_input}"
+        clave_bloqueo = f"login_bloqueado_hasta_{user_input}"
+        ahora_ts = int(timezone.now().timestamp())
+
+        # Verificar si este usuario está actualmente bloqueado
+        bloqueado_hasta = cache.get(clave_bloqueo, 0)
+        if bloqueado_hasta > ahora_ts:
+            restantes = bloqueado_hasta - ahora_ts
+            return render(
+                request,
+                'login.html',
+                obtener_contexto_login(
+                    f'⏳ Demasiados intentos fallidos para "{user_input}". Espera {restantes} segundos.',
+                    segundos_bloqueo=restantes,
+                    usuario_bloqueado=user_input
+                ),
+                status=429
+            )
+
         if request.user.is_authenticated:
             logout(request)
             request.session.flush()
@@ -130,7 +155,12 @@ def login_view(request):
             username=user_input,
             password=pass_input
         )
+
         if user is not None:
+            # ✅ Login exitoso: limpiamos el contador de intentos del usuario
+            cache.delete(clave_intentos)
+            cache.delete(clave_bloqueo)
+
             if empleado:
                 rol_usuario = str(empleado.rol).strip()
             else:
@@ -164,13 +194,33 @@ def login_view(request):
             else:
                 return redirect('ventas')
         else:
-            return render(
-                request,
-                'login.html',
-                obtener_contexto_login(
-                    '❌ Usuario o Contraseña incorrectos.'
+            # ❌ Contraseña o usuario incorrecto: sumamos 1 intento fallido
+            intentos = cache.get(clave_intentos, 0) + 1
+            if intentos >= 3:
+                # Bloqueamos por 60 segundos exactos
+                cache.set(clave_bloqueo, ahora_ts + 60, timeout=60)
+                cache.delete(clave_intentos)
+                return render(
+                    request,
+                    'login.html',
+                    obtener_contexto_login(
+                        f'🔒 Has superado los 3 intentos para "{user_input}". Bloqueado por 60 segundos.',
+                        segundos_bloqueo=60,
+                        usuario_bloqueado=user_input
+                    ),
+                    status=429
                 )
-            )
+            else:
+                cache.set(clave_intentos, intentos, timeout=300)
+                restantes_intentos = 3 - intentos
+                return render(
+                    request,
+                    'login.html',
+                    obtener_contexto_login(
+                        f'❌ Usuario o Contraseña incorrectos. Te quedan {restantes_intentos} intento(s).'
+                    )
+                )
+
     return render(request, 'login.html', obtener_contexto_login())
 
 def logout_view(request):

@@ -91,6 +91,55 @@
     </div>
 
     <script>
+
+        document.addEventListener("DOMContentLoaded", function () {
+            let segundosRestantes = parseInt("{{ segundos_bloqueo|default:0 }}", 10);
+            const usuarioBloqueado = "{{ usuario_bloqueado|escapejs }}";
+
+            if (segundosRestantes > 0) {
+                const inputUser = document.getElementById("username");
+                const inputPass = document.getElementById("password");
+                const btnSubmit = document.querySelector("#login-local-form button[type='submit']");
+            
+                if (usuarioBloqueado && inputUser) {
+                    inputUser.value = usuarioBloqueado;
+                }
+            
+                // Bloquear escritura y envío
+                if (inputUser) inputUser.disabled = true;
+                if (inputPass) inputPass.disabled = true;
+                if (btnSubmit) {
+                    btnSubmit.disabled = true;
+                    btnSubmit.style.opacity = "0.6";
+                    btnSubmit.style.cursor = "not-allowed";
+                    btnSubmit.textContent = `🔒 Bloqueado (${segundosRestantes}s)`;
+                }
+            
+                const intervalo = setInterval(() => {
+                    segundosRestantes--;
+                    if (segundosRestantes > 0) {
+                        if (btnSubmit) {
+                            btnSubmit.textContent = `🔒 Bloqueado (${segundosRestantes}s)`;
+                        }
+                    } else {
+                        clearInterval(intervalo);
+                        if (inputUser) inputUser.disabled = false;
+                        if (inputPass) {
+                            inputPass.disabled = false;
+                            inputPass.value = "";
+                            inputPass.focus();
+                        }
+                        if (btnSubmit) {
+                            btnSubmit.disabled = false;
+                            btnSubmit.style.opacity = "1";
+                            btnSubmit.style.cursor = "pointer";
+                            btnSubmit.textContent = "Iniciar Sesión";
+                        }
+                    }
+                }, 1000);
+            }
+        });
+        
         function cargarCredencialesDesdeTarjeta(elemento) {
             var user = elemento.getAttribute('data-user') || '';
             var pass = elemento.getAttribute('data-pass') || '';
