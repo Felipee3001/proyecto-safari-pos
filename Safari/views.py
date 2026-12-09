@@ -191,7 +191,7 @@ def logout_view(request):
 # 💸 2. VISTAS PRINCIPALES DE INTERFAZ OPERATIVA
 # ========================================================
 
-@rol_requerido(['Cajero'], estricto=True)
+@rol_requerido(['Cajero', 'Administrador'], estricto=True)
 @ensure_csrf_cookie
 def ventas_view(request):
     productos = Producto.objects.filter(activo=True)
@@ -199,11 +199,12 @@ def ventas_view(request):
     pedidos_pendientes = Pedido.objects.filter(
         estado__in=['PENDIENTE', 'PREPARACION']
     )
+    rol_sesion = request.session.get('usuario_rol', 'Cajero')
     return render(request, 'prototipo.html', {
         'productos': productos,
         'mesas': mesas,
         'pedidos': pedidos_pendientes,
-        'usuario_rol_django': 'Cajero'
+        'usuario_rol_django': rol_sesion
     })
 
 @rol_requerido(['Cocinero', 'Cocina'], estricto=True)
