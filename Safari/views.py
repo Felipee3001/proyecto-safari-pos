@@ -19,7 +19,18 @@ from .models import (
 )
 from .seeder import seed_database_if_empty
 
-def rol_requerido(roles_permitidos):
+def _redirigir_segun_rol(rol):
+    if rol == 'Administrador':
+        return redirect('admin_panel')
+    elif rol in ['Cocinero', 'Cocina']:
+        return redirect('kds')
+    elif rol == 'Mesero':
+        return redirect('mesero_panel')
+    elif rol == 'Cajero':
+        return redirect('ventas')
+    return redirect('login')
+
+def rol_requerido(roles_permitidos, estricto=False):
     def decorator(view_func):
         @wraps(view_func)
         def _wrapped_view(request, *args, **kwargs):
@@ -27,15 +38,23 @@ def rol_requerido(roles_permitidos):
                 if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
                     return JsonResponse({'status': 'error', 'message': 'Sesión no iniciada.'}, status=401)
                 return redirect('login')
-            
-            rol_actual = request.session.get('usuario_rol', '')
-            # El Administrador siempre tiene acceso total
-            if rol_actual == 'Administrador' or rol_actual in roles_permitidos:
+
+            rol_actual = str(request.session.get('usuario_rol', '')).strip()
+
+            # Si estricto=True, ni siquiera el Administrador puede entrar por URL a KDS/Ventas/Mesero
+            if estricto:
+                tiene_permiso = rol_actual in roles_permitidos
+            else:
+                tiene_permiso = (rol_actual == 'Administrador' or rol_actual in roles_permitidos)
+
+            if tiene_permiso:
                 return view_func(request, *args, **kwargs)
-            
+
             if request.headers.get('Accept') == 'application/json' or request.content_type == 'application/json':
-                return JsonResponse({'status': 'error', 'message': 'No tienes permisos para realizar esta acción.'}, status=403)
-            return redirect('login')
+                return JsonResponse({'status': 'error', 'message': 'No tienes permisos para acceder a este módulo.'}, status=403)
+
+            # Si intentó cambiar la URL manualmente, lo devuelve a su panel correspondiente
+            return _redirigir_segun_rol(rol_actual)
         return _wrapped_view
     return decorator
 
@@ -164,19 +183,6 @@ def login_view(request):
             )
     return render(request, 'login.html', obtener_contexto_login())
 
-@login_required
-def mesero_view(request):
-    """Renderiza la terminal móvil para los meseros."""
-    rol = request.session.get('usuario_rol', '')
-
-    if rol != 'Mesero':
-        return redirect('ventas')
-
-    return render(
-        request,
-        'mesero.html',
-        {'usuario_rol_django': 'Mesero'}
-    )
 def logout_view(request):
     request.session.flush()
     return redirect('/')
@@ -184,30 +190,30 @@ def logout_view(request):
 # ========================================================
 # 💸 2. VISTAS PRINCIPALES DE INTERFAZ OPERATIVA
 # ========================================================
+
+@rol_requerido(['Cajero'], estricto=True)
+@ensure_csrf_cookie
 def ventas_view(request):
     productos = Producto.objects.filter(activo=True)
     mesas = Mesa.objects.all()
     pedidos_pendientes = Pedido.objects.filter(
         estado__in=['PENDIENTE', 'PREPARACION']
     )
-    # Si visitas /ventas/ directamente, prioriza Cajero si la sesión fue pisada por otra pestaña
-    rol_sesion = request.session.get('usuario_rol', 'Cajero')
-    if request.path == '/ventas/' and rol_sesion in ['Cocinero', 'Cocina', 'Mesero']:
-        rol_sesion = 'Cajero'
     return render(request, 'prototipo.html', {
         'productos': productos,
         'mesas': mesas,
         'pedidos': pedidos_pendientes,
-        'usuario_rol_django': rol_sesion
+        'usuario_rol_django': 'Cajero'
     })
 
+@rol_requerido(['Cocinero', 'Cocina'], estricto=True)
+@ensure_csrf_cookie
 def kds_view(request):
     productos = Producto.objects.filter(activo=True)
     mesas = Mesa.objects.all()
     pedidos_pendientes = Pedido.objects.filter(
         estado__in=['PENDIENTE', 'PREPARACION']
     )
-    # Al entrar a /kds/ muestra siempre la vista de Cocinero
     return render(request, 'prototipo.html', {
         'productos': productos,
         'mesas': mesas,
@@ -215,12 +221,25 @@ def kds_view(request):
         'usuario_rol_django': 'Cocinero'
     })
 
-def mesas_view(request):
-    return ventas_view(request)
+@rol_requerido(['Mesero'], estricto=True)
+@ensure_csrf_cookie
+def mesero_view(request):
+    """Renderiza la terminal móvil para los meseros."""
+    return render(
+        request,
+        'mesero.html',
+        {'usuario_rol_django': 'Mesero'}
+    )
 
+@rol_requerido(['Administrador'], estricto=True)
+@ensure_csrf_cookie
 def admin_view(request):
     seed_database_if_empty()
     return render(request, 'admin.html')
+
+
+def mesas_view(request):
+    return ventas_view(request)
 
 # ========================================================
 # 🔄 3. API: ESTADO GENERAL
