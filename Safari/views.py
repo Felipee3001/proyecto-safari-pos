@@ -22,6 +22,13 @@ from .seeder import seed_database_if_empty
 
 
 def rol_requerido(roles_permitidos, estricto=False):
+    
+    """
+    Decorador personalizado de control de acceso basado en roles (RBAC).
+    Verifica que el usuario esté autenticado y que su rol en sesión coincida con los permitidos.
+    Bloquea accesos no autorizados devolviendo HTTP 401/403 (JSON o vista HTML de acceso denegado).
+    """
+
     def decorator(view_func):
         @wraps(view_func)
         def _wrapped_view(request, *args, **kwargs):
@@ -54,6 +61,13 @@ def rol_requerido(roles_permitidos, estricto=False):
 # ========================================================
 @ensure_csrf_cookie
 def login_view(request):
+
+    """
+    Gestiona la autenticación de usuarios (GET/POST) y la creación automática de cuentas maestras.
+    Implementa protección contra fuerza bruta limitando a 3 intentos fallidos por usuario,
+    aplicando un bloqueo temporal de 60 segundos en caché y redirigiendo según el rol verificado.
+    """
+
     def obtener_contexto_login(mensaje_error=None, segundos_bloqueo=0, usuario_bloqueado=''):
         contexto = {
             'empleados_login': list(
@@ -224,6 +238,12 @@ def login_view(request):
     return render(request, 'login.html', obtener_contexto_login())
 
 def logout_view(request):
+
+    """
+    Cierra la sesión activa del usuario limpiando todas las variables de sesión en el servidor
+    y redirige a la pantalla principal de inicio de sesión.
+    """
+
     request.session.flush()
     return redirect('/')
 
@@ -234,6 +254,12 @@ def logout_view(request):
 @rol_requerido(['Cajero', 'Administrador'], estricto=True)
 @ensure_csrf_cookie
 def ventas_view(request):
+
+    """
+    Renderiza la interfaz principal de Punto de Venta / Caja ('prototipo.html').
+    Carga productos activos, catálogo de mesas y pedidos en curso para Cajero o Administrador.
+    """
+
     productos = Producto.objects.filter(activo=True)
     mesas = Mesa.objects.all()
     pedidos_pendientes = Pedido.objects.filter(
@@ -250,6 +276,12 @@ def ventas_view(request):
 @rol_requerido(['Cocinero', 'Cocina'], estricto=True)
 @ensure_csrf_cookie
 def kds_view(request):
+    
+    """
+    Renderiza el monitor de cocina y barra KDS ('prototipo.html') configurado para el rol Cocinero.
+    Permite visualizar y gestionar comandas activas en tiempo real.
+    """
+
     productos = Producto.objects.filter(activo=True)
     mesas = Mesa.objects.all()
     pedidos_pendientes = Pedido.objects.filter(
@@ -265,7 +297,12 @@ def kds_view(request):
 @rol_requerido(['Mesero'], estricto=True)
 @ensure_csrf_cookie
 def mesero_view(request):
-    """Renderiza la terminal móvil para los meseros."""
+    
+    """
+    Renderiza la interfaz operativa móvil exclusiva para el rol Mesero ('mesero.html').
+    Protegida mediante control de acceso estricto por rol y cookie CSRF activa.
+    """
+
     return render(
         request,
         'mesero.html',
@@ -275,18 +312,35 @@ def mesero_view(request):
 @rol_requerido(['Administrador'], estricto=True)
 @ensure_csrf_cookie
 def admin_view(request):
+
+    """
+    Renderiza el panel de administración general ('admin.html') exclusivo para el Administrador.
+    Ejecuta el sembrado inicial de datos ('seed_database_if_empty') si la base de datos está vacía.
+    """
+
     seed_database_if_empty()
     return render(request, 'admin.html')
 
 
 def mesas_view(request):
+
+    """
+    Vista de acceso directo al monitor de estado de mesas, delegando la carga a 'ventas_view'.
+    """
+
     return ventas_view(request)
 
 # ========================================================
 # 🔄 3. API: ESTADO GENERAL
 # ========================================================
 def api_estado_general(request):
-    """Retorna productos, mesas sincronizadas, comandas KDS (Cocina 4 cols / Barra 2 cols) y mesero (2 cols)."""
+    
+    """
+    Endpoint GET de sincronización en tiempo real para Caja, Cocina, Barra y Meseros.
+    Retorna en JSON: productos activos (filtrados por segmentación de usuario), estado actualizado
+    de mesas ocupadas/disponibles y listas de pedidos clasificadas por estación y estado operativo.
+    """
+
     try:
         mesas = list(
             Mesa.objects.all().values('id', 'numero')
@@ -583,6 +637,13 @@ def api_estado_general(request):
 # ========================================================
 @ensure_csrf_cookie
 def guardar_pedido_view(request):
+
+    """
+    Endpoint POST para registrar un nuevo pedido desde Caja o Mesero.
+    Recibe en JSON los productos, total, mesa, modalidad ('MESA'/'MESON') y método de pago.
+    Agrupa ítems duplicados, asigna estación ('COCINA'/'BARRA'), ocupa la mesa y retorna el ticket.
+    """
+
     if request.method != 'POST':
         return JsonResponse({
             'status': 'error',
@@ -741,6 +802,13 @@ def guardar_pedido_view(request):
 
 @ensure_csrf_cookie
 def api_kds_despachar(request):
+
+    """
+    Endpoint POST utilizado por Cocina y Barra para marcar una estación de un pedido como 'LISTO'.
+    Verifica si todas las estaciones del ticket finalizaron para pasarlo a 'LISTO_ENTREGA' (Mesero)
+    o 'ENTREGADO' (Mesón/Souvenirs), liberando la mesa si no quedan pedidos activos en ella.
+    """
+
     if request.method != 'POST':
         return JsonResponse({
             'status': 'error',
@@ -813,6 +881,14 @@ def api_kds_despachar(request):
 
 @ensure_csrf_cookie
 def api_mesero_entregar(request):
+
+    """
+    Endpoint POST para gestionar el flujo de entrega del Mesero según la acción enviada:
+    - 'servir': marca el pedido como entregado en mesa ('SERVIDO').
+    - 'devolver': retorna el ticket a Cocina con una nota de observación.
+    - 'liberar': finaliza el consumo ('ENTREGADO') y deja la mesa como 'DISPONIBLE'.
+    """
+
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
@@ -878,6 +954,14 @@ def api_mesero_entregar(request):
 
 @ensure_csrf_cookie
 def toggle_mesa_view(request):
+
+    """
+    Endpoint POST para gestionar el flujo de entrega del Mesero según la acción enviada:
+    - 'servir': marca el pedido como entregado en mesa ('SERVIDO').
+    - 'devolver': retorna el ticket a Cocina con una nota de observación.
+    - 'liberar': finaliza el consumo ('ENTREGADO') y deja la mesa como 'DISPONIBLE'.
+    """
+
     if request.method != 'POST':
         return JsonResponse({
             'status': 'error',
@@ -932,6 +1016,12 @@ def toggle_mesa_view(request):
     
 @ensure_csrf_cookie
 def cambiar_estado_pedido_view(request, pedido_id):
+
+    """
+    Endpoint POST para finalizar directamente un pedido específico por su ID ('ENTREGADO')
+    y liberar su mesa asociada en el sistema.
+    """
+
     if request.method != 'POST':
         return JsonResponse({
             'status': 'error',
@@ -967,6 +1057,13 @@ def cambiar_estado_pedido_view(request, pedido_id):
 # ========================================================
 @ensure_csrf_cookie
 def api_admin_datos(request):
+
+    """
+    Endpoint GET exclusivo para el Administrador que consolida toda la información del sistema.
+    Retorna empleados (sin exponer contraseñas), estado de turnos activos, catálogo de productos,
+    mapa de mesas, cuentas fiadas y configuración normalizada de segmentación por usuario.
+    """
+
     try:
         sesiones_activas = CajaSesion.objects.select_related('cajero').filter(estado__in=['ABIERTA', 'PAUSADA'])
         estado_turnos = {}
@@ -1055,6 +1152,13 @@ def api_admin_datos(request):
 # ========================================================
 @ensure_csrf_cookie
 def api_empleados_crud(request):
+
+    """
+    Endpoint GET exclusivo para el Administrador que consolida toda la información del sistema.
+    Retorna empleados (sin exponer contraseñas), estado de turnos activos, catálogo de productos,
+    mapa de mesas, cuentas fiadas y configuración normalizada de segmentación por usuario.
+    """
+
     if request.method == 'GET':
         empleados = list(
             Empleado.objects.all().order_by('id').values(
@@ -1273,6 +1377,13 @@ def api_empleados_crud(request):
 
 @ensure_csrf_cookie
 def api_productos_crud(request):
+
+    """
+    Endpoint POST para administrar el catálogo de productos del parque.
+    Permite crear, modificar, eliminar o activar/desactivar productos, asociándolos a su categoría
+    normalizada y asignando automáticamente su estación de elaboración ('COCINA' o 'BARRA').
+    """
+
     if request.method == 'POST':
         data = json.loads(request.body)
         accion = data.get('accion', 'guardar')
@@ -1361,6 +1472,12 @@ def api_productos_crud(request):
 # ========================================================
 @ensure_csrf_cookie
 def api_mesas_crud(request):
+
+    """
+    Endpoint GET/POST para listar, crear, editar y eliminar mesas del recinto,
+    validando que no existan identificadores de mesa duplicados.
+    """
+
     if request.method == 'GET':
         try:
             mesas = list(
@@ -1477,6 +1594,12 @@ def api_mesas_crud(request):
 # ========================================================
 @ensure_csrf_cookie
 def api_fiados_crud(request):
+
+    """
+    Endpoint POST para gestionar las cuentas internas de consumo fiado del personal.
+    Permite registrar/sumar nuevos consumos a un empleado, ajustar montos, liquidar deudas o eliminar registros.
+    """
+
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
@@ -1566,6 +1689,12 @@ def api_fiados_crud(request):
 # 📊 6. APIS DE JORNADA (INICIO GLOBAL + PAUSA INDIVIDUAL)
 # ========================================================
 def _obtener_usuarios_todas_estaciones():
+
+    """
+    Función auxiliar interna que recupera o crea las cuentas de usuario maestras
+    correspondientes a las estaciones operativas de Caja, Cocina y Mesero.
+    """
+
     from django.contrib.auth.models import User
 
     usuarios = {}
@@ -1583,6 +1712,12 @@ def _obtener_usuarios_todas_estaciones():
 
 
 def _obtener_usuario_jornada(request, rol_param=''):
+
+    """
+    Función auxiliar interna que determina qué instancia de usuario ('User') corresponde
+    a la estación operativa que solicita abrir, pausar o cerrar un turno.
+    """
+
     usuarios = _obtener_usuarios_todas_estaciones()
     rol_limpio = str(rol_param or request.session.get('usuario_rol', '')).strip()
 
@@ -1598,6 +1733,13 @@ def _obtener_usuario_jornada(request, rol_param=''):
 
 @ensure_csrf_cookie
 def abrir_caja_api(request):
+        
+    """
+    Endpoint POST para iniciar la jornada laboral ('CajaSesion' en estado 'ABIERTA').
+    Si inicia Caja o Administrador con monto de sencillo, habilita simultáneamente los turnos
+    de Caja, Cocina y Mesero; si inicia una estación operativa, abre solo su sesión individual.
+    """
+
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
@@ -1662,6 +1804,13 @@ def abrir_caja_api(request):
 
 @ensure_csrf_cookie
 def cerrar_caja_api(request):
+
+    """
+    Endpoint POST para finalizar turnos y ejecutar la cuadratura de caja mediante transacción atómica.
+    Para Cocina/Mesero cierra su turno individual; para Caja calcula el arqueo físico de billetes
+    y monedas, suma ventas en efectivo en SQL, registra 'CuadraturaDetalle' y cierra todas las sesiones.
+    """
+
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
@@ -1774,7 +1923,12 @@ def cerrar_caja_api(request):
     
 @ensure_csrf_cookie
 def verificar_estado_caja_api(request):
-    """Retorna el estado real de la jornada de cada estación sincronizado con abrir_caja_api."""
+    
+    """
+    Endpoint GET que consulta si la estación actual tiene una jornada abierta o pausada,
+    indicando al frontend si debe exigir la apertura de caja o mostrar la pantalla de pausa.
+    """
+
     rol_param = str(request.GET.get('rol', '')).strip()
     usuarios = _obtener_usuarios_todas_estaciones()
 
@@ -1804,7 +1958,12 @@ def verificar_estado_caja_api(request):
 
 @ensure_csrf_cookie
 def pausar_caja_api(request):
-    """Alterna el estado entre ABIERTA y PAUSADA únicamente para la estación que lo presiona."""
+    
+    """
+    Endpoint POST que alterna el estado de la jornada activa ('ABIERTA' <-> 'PAUSADA')
+    únicamente para la estación operativa que solicita la pausa temporal.
+    """
+
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
@@ -1841,6 +2000,12 @@ def pausar_caja_api(request):
 # ========================================================
 @ensure_csrf_cookie
 def api_segmentacion_terminal(request):
+
+    """
+    Endpoint GET/POST para configurar qué categorías de productos puede visualizar cada usuario.
+    Gestiona la relación muchos-a-muchos normalizada entre 'SegmentacionTerminal' y 'Categoria'.
+    """
+
     if request.method == 'POST':
         try:
             data = json.loads(request.body)
