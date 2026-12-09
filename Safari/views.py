@@ -6,22 +6,24 @@ from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
+from django.contrib.auth.models import User
 from django.core.exceptions import ObjectDoesNotExist
 from django.utils import timezone
 from django.utils.timezone import localtime
-from django.db.models import Q
-from .models import Categoria, Producto, Mesa, Empleado, CuentaFiado, Pedido, DetallePedido, CajaSesion, CuadraturaDetalle
+from django.db import transaction
+from django.db.models import Q, Sum, Max
+from .models import (
+    Categoria, Producto, Mesa, Empleado, CuentaFiado,
+    Pedido, DetallePedido, CajaSesion, CuadraturaDetalle, SegmentacionTerminal
+)
 from .seeder import seed_database_if_empty
+
 
 # ========================================================
 # 🔑 CONTROL DE ACCESO (LOGIN)
 # ========================================================
 @csrf_exempt
 def login_view(request):
-    from django.contrib.auth import logout as django_logout
-    from django.contrib.auth.models import User
-    from .models import Empleado
-
     def obtener_contexto_login(mensaje_error=None):
         contexto = {
             'empleados_login': list(
@@ -31,6 +33,7 @@ def login_view(request):
         if mensaje_error:
             contexto['error'] = mensaje_error
         return contexto
+
     # 1. REPARADOR AUTOMÁTICO DE USUARIOS (Solo crea si NO existen y protege al Admin)
     if request.method == 'GET':
         usuarios_maestros = [
@@ -51,7 +54,7 @@ def login_view(request):
                 Empleado.objects.create(
                     nombre=nombre,
                     user=username,
-                    pass_plain=password,
+                    password=password,  # Se cifra automáticamente en save()
                     rol=rol,
                     activo=True,
                     mostrar_en_login=True
@@ -63,6 +66,7 @@ def login_view(request):
                 if not empleado_obj.activo:
                     empleado_obj.activo = True
                     empleado_obj.save()
+
     # 2. PROCESAMIENTO DEL LOGIN
     if request.method == 'POST':
         user_input = request.POST.get('username', '').strip().lower()
@@ -77,8 +81,9 @@ def login_view(request):
                 status=400
             )
         if request.user.is_authenticated:
-            django_logout(request)
+            logout(request)
             request.session.flush()
+
         empleado = Empleado.objects.filter(user__iexact=user_input).first()
         if empleado:
             rol_verificado = str(empleado.rol).strip()
@@ -90,6 +95,7 @@ def login_view(request):
                         '⛔ Tu cuenta está deshabilitada. Contacta al Administrador.'
                     )
                 )
+
         user = authenticate(
             request,
             username=user_input,
@@ -107,6 +113,7 @@ def login_view(request):
                     rol_usuario = 'Cocinero'
                 else:
                     rol_usuario = 'Cajero'
+
             if rol_usuario != 'Administrador' and empleado and not empleado.activo:
                 return render(
                     request,
@@ -115,6 +122,7 @@ def login_view(request):
                         '⛔ Tu cuenta está deshabilitada. Contacta al Administrador.'
                     )
                 )
+
             login(request, user)
             request.session['usuario_rol'] = rol_usuario
 
@@ -200,9 +208,6 @@ def admin_view(request):
 def api_estado_general(request):
     """Retorna productos, mesas sincronizadas, comandas KDS (Cocina 4 cols / Barra 2 cols) y mesero (2 cols)."""
     try:
-        from django.db.models import Q
-        from .models import SegmentacionTerminal
-
         mesas = list(
             Mesa.objects.all().values('id', 'numero')
         )
@@ -217,7 +222,7 @@ def api_estado_general(request):
                 terminal=f"USER_{request.user.username}"
             ).first()
             if seg_usuario:
-                cats_permitidas = [c.strip().lower() for c in seg_usuario.categorias.split(',') if c.strip()]
+                cats_permitidas = list(seg_usuario.categorias.values_list('codigo', flat=True))
                 productos_qs = productos_qs.filter(categoria__codigo__in=cats_permitidas)
 
         productos = []
@@ -250,7 +255,7 @@ def api_estado_general(request):
         # 1. PEDIDOS EN PREPARACIÓN (COCINA Y BARRA) - Orden ascendente
         pedidos_activos_qs = Pedido.objects.filter(
             estado__in=['PENDIENTE', 'PREPARACION']
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_cocina = []
         pedidos_barra = []
@@ -260,7 +265,7 @@ def api_estado_general(request):
             items_barra = []
 
             for d in ped.detalles.all():
-                cat_det = str(d.categoria or '').strip().lower()
+                cat_det = str(d.categoria.codigo if d.categoria else '').strip().lower()
                 item_data = {
                     'cantidad': int(d.cantidad or 1),
                     'nombre': str(d.nombre_producto or 'Producto').strip(),
@@ -295,12 +300,11 @@ def api_estado_general(request):
                     'observaciones': ped.observaciones,
                     'items': items_barra
                 })
-
-        # 2. ENTREGADOS A MESERO (En camino a la mesa) - Orden ascendente
+                        # 2. ENTREGADOS A MESERO (En camino a la mesa) - Orden ascendente
         pedidos_en_mesero_qs = Pedido.objects.filter(
             Q(estado='LISTO_ENTREGA') | Q(estado_cocina='LISTO', estado__in=['PENDIENTE', 'PREPARACION']),
             modalidad_entrega='MESA'
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_cocina_mesero = []
         for ped in pedidos_en_mesero_qs:
@@ -310,7 +314,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria or '').strip().lower() != 'souvenirs'
+                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
             ]
             if items_coc:
                 pedidos_cocina_mesero.append({
@@ -321,11 +325,12 @@ def api_estado_general(request):
                     'observaciones': ped.observaciones,
                     'items': items_coc
                 })
+
         # 3. SERVIDOS EN MESA (Mesa sigue ocupada en consumo) - Orden ascendente
         pedidos_servidos_qs = Pedido.objects.filter(
             estado='SERVIDO',
             modalidad_entrega='MESA'
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_cocina_servidos = []
         for ped in pedidos_servidos_qs:
@@ -335,7 +340,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria or '').strip().lower() != 'souvenirs'
+                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
             ]
             if items_coc:
                 pedidos_cocina_servidos.append({
@@ -355,7 +360,7 @@ def api_estado_general(request):
             estado='ENTREGADO',
             modalidad_entrega='MESA',
             creado_en__gte=inicio_dia
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_cocina_finalizados = []
         for ped in pedidos_finalizados_qs:
@@ -365,7 +370,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria or '').strip().lower() != 'souvenirs'
+                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
             ]
             if items_coc:
                 pedidos_cocina_finalizados.append({
@@ -376,11 +381,12 @@ def api_estado_general(request):
                     'observaciones': ped.observaciones,
                     'items': items_coc
                 })
+
         # 3C. BARRA / MESÓN / SOUVENIRS: PRODUCTOS FINALIZADOS HOY - Orden ascendente
         pedidos_barra_fin_qs = Pedido.objects.filter(
             estado_barra='LISTO',
             creado_en__gte=inicio_dia
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_barra_finalizados = []
         for ped in pedidos_barra_fin_qs:
@@ -390,7 +396,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if ped.modalidad_entrega == 'MESON' or str(d.categoria or '').strip().lower() == 'souvenirs'
+                if ped.modalidad_entrega == 'MESON' or str(d.categoria.codigo if d.categoria else '').strip().lower() == 'souvenirs'
             ]
             if items_bar:
                 pedidos_barra_finalizados.append({
@@ -406,13 +412,13 @@ def api_estado_general(request):
         pedidos_para_mesero_qs = Pedido.objects.filter(
             estado='LISTO_ENTREGA',
             modalidad_entrega='MESA'
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_cocina_terminada = Pedido.objects.filter(
             estado_cocina='LISTO',
             estado__in=['PENDIENTE', 'PREPARACION'],
             modalidad_entrega='MESA'
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_unicos = {
             p.id: p for p in (list(pedidos_para_mesero_qs) + list(pedidos_cocina_terminada))
@@ -427,7 +433,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria or '').strip().lower() != 'souvenirs'
+                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
             ]
 
             identificador_mesa = str(ped.mesa_numero or '').strip()
@@ -447,7 +453,7 @@ def api_estado_general(request):
         pedidos_consumo_qs = Pedido.objects.filter(
             estado='SERVIDO',
             modalidad_entrega='MESA'
-        ).prefetch_related('detalles').order_by('numero_ticket', 'id')
+        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_mesero_consumo = []
         for ped in pedidos_consumo_qs:
@@ -457,7 +463,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria or '').strip().lower() != 'souvenirs'
+                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
             ]
             if items_consumo:
                 pedidos_mesero_consumo.append({
@@ -488,6 +494,7 @@ def api_estado_general(request):
             'status': 'error',
             'message': str(e)
         }, status=500)
+
     
 # ========================================================
 # 📥 4. APIS OPERATIVAS DE CONTROL TRANSACCIONAL
@@ -501,8 +508,6 @@ def guardar_pedido_view(request):
         }, status=405)
 
     try:
-        from django.db.models import Max
-
         data = json.loads(request.body)
         productos_carrito = data.get('productos', [])
         total_pedido = data.get('total', 0)
@@ -519,6 +524,12 @@ def guardar_pedido_view(request):
         modalidad = data.get(
             'modalidad_entrega', 'MESA'
         ).strip().upper()
+
+        metodo_pago = data.get(
+            'metodo_pago', 'EFECTIVO'
+        ).strip().upper()
+        if metodo_pago not in ['EFECTIVO', 'TARJETA', 'TRANSFERENCIA']:
+            metodo_pago = 'EFECTIVO'
 
         if not productos_carrito:
             return JsonResponse({
@@ -557,6 +568,7 @@ def guardar_pedido_view(request):
             mesa=mesa_db,
             mesa_numero=numero_mesa,
             modalidad_entrega=modalidad,
+            metodo_pago=metodo_pago,
             estado='PENDIENTE',
             estado_cocina='PENDIENTE',
             estado_barra='PENDIENTE',
@@ -590,7 +602,7 @@ def guardar_pedido_view(request):
 
         for item in productos_agrupados.values():
             nombre_buscar = item['name']
-            producto_db = Producto.objects.filter(nombre__iexact=nombre_buscar).first()
+            producto_db = Producto.objects.select_related('categoria').filter(nombre__iexact=nombre_buscar).first()
 
             precio_unitario_real = item['price']
             cantidad_real = item['cantidad']
@@ -600,6 +612,13 @@ def guardar_pedido_view(request):
                 if (producto_db and producto_db.categoria)
                 else str(item.get('categoria', 'comidarapida')).strip().lower()
             ).strip().lower()
+
+            cat_obj = producto_db.categoria if (producto_db and producto_db.categoria) else Categoria.objects.filter(codigo=cat_codigo).first()
+            if not cat_obj:
+                cat_obj, _ = Categoria.objects.get_or_create(
+                    codigo=cat_codigo,
+                    defaults={'nombre': cat_codigo.capitalize()}
+                )
 
             # Si es para MESA, todo va a COCINA excepto 'souvenirs'
             if modalidad == 'MESA':
@@ -611,7 +630,7 @@ def guardar_pedido_view(request):
                 pedido=nuevo_pedido,
                 producto=producto_db,
                 nombre_producto=nombre_buscar,
-                categoria=cat_codigo,
+                categoria=cat_obj,
                 tipo_elaboracion=tipo_elab,
                 cantidad=cantidad_real,
                 precio_unitario=precio_unitario_real,
@@ -669,11 +688,11 @@ def api_kds_despachar(request):
     elif tipo == 'BARRA':
         pedido.estado_barra = 'LISTO'
 
-    tiene_barra = pedido.detalles.filter(categoria='souvenirs').exists() or pedido.modalidad_entrega == 'MESON'
+    tiene_barra = pedido.detalles.filter(categoria__codigo='souvenirs').exists() or pedido.modalidad_entrega == 'MESON'
     if not tiene_barra:
         pedido.estado_barra = 'NO_APLICA'
 
-    tiene_cocina = pedido.detalles.exclude(categoria='souvenirs').exists() and pedido.modalidad_entrega == 'MESA'
+    tiene_cocina = pedido.detalles.exclude(categoria__codigo='souvenirs').exists() and pedido.modalidad_entrega == 'MESA'
     if not tiene_cocina:
         pedido.estado_cocina = 'NO_APLICA'
 
@@ -682,12 +701,10 @@ def api_kds_despachar(request):
         pedido.estado_cocina in ['LISTO', 'NO_APLICA']
         and pedido.estado_barra in ['LISTO', 'NO_APLICA']
     ):
-        # Si es retiro en MESÓN o si SOLO tenía souvenirs (sin cocina)
         if pedido.modalidad_entrega == 'MESON' or not tiene_cocina:
             pedido.estado = 'ENTREGADO'
             pedido.save()
 
-            # Liberar la mesa si no tiene otros pedidos activos
             if pedido.mesa_numero and pedido.mesa_numero != 'MESON':
                 pedidos_activos_mesa = Pedido.objects.filter(
                     mesa_numero=pedido.mesa_numero,
@@ -700,7 +717,6 @@ def api_kds_despachar(request):
                         mesa_obj.estado = 'DISPONIBLE'
                         mesa_obj.save()
         else:
-            # Si tiene productos de cocina/bebestibles para mesa, pasa al Mesero
             pedido.estado = 'LISTO_ENTREGA'
             pedido.save()
     else:
@@ -869,10 +885,7 @@ def cambiar_estado_pedido_view(request, pedido_id):
 # ========================================================
 @csrf_exempt
 def api_admin_datos(request):
-    from .models import Empleado, Producto, Mesa, CuentaFiado, SegmentacionTerminal, CajaSesion
-
     try:
-        # 1. Consultamos las sesiones abiertas o pausadas en CajaSesion y las cruzamos por username
         sesiones_activas = CajaSesion.objects.select_related('cajero').filter(estado__in=['ABIERTA', 'PAUSADA'])
         estado_turnos = {}
         for s in sesiones_activas:
@@ -888,14 +901,13 @@ def api_admin_datos(request):
                 'id',
                 'nombre',
                 'user',
-                'pass_plain',
                 'rol',
                 'activo',
                 'mostrar_en_login'
             )
         )
         for e in empleados:
-            e['pass'] = e.pop('pass_plain')
+            e['pass'] = '••••••••'  # Seguridad: nunca exponer contraseñas al frontend
             info_turno = estado_turnos.get(e['user'], {'en_turno': False, 'en_pausa': False})
             e['en_turno'] = info_turno['en_turno']
             e['en_pausa'] = info_turno['en_pausa']
@@ -930,12 +942,12 @@ def api_admin_datos(request):
                 'deuda': f.deuda
             })
 
-        # 2. Cargar segmentación individual por usuario (USER_<username>)
-        registros_seg = SegmentacionTerminal.objects.filter(terminal__startswith='USER_')
+        # Cargar segmentación individual por usuario (USER_<username>) usando relación normalizada
+        registros_seg = SegmentacionTerminal.objects.prefetch_related('categorias').filter(terminal__startswith='USER_')
         usuarios_seg_map = {}
         for r in registros_seg:
             uname = r.terminal.replace('USER_', '', 1)
-            usuarios_seg_map[uname] = [c for c in r.categorias.split(',') if c]
+            usuarios_seg_map[uname] = list(r.categorias.values_list('codigo', flat=True))
 
         segmentacion_data = {
             'usuarios': usuarios_seg_map
@@ -954,21 +966,19 @@ def api_admin_datos(request):
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
-    
+
+   
 # ========================================================
 # 👥 API: CREAR, MODIFICAR, HABILITAR Y VISIBILIDAD EN LOGIN
 # ========================================================
 @csrf_exempt
 def api_empleados_crud(request):
-    from django.contrib.auth.models import User
-
     if request.method == 'GET':
         empleados = list(
             Empleado.objects.all().order_by('id').values(
                 'id',
                 'nombre',
                 'user',
-                'pass_plain',
                 'rol',
                 'activo',
                 'mostrar_en_login'
@@ -976,7 +986,7 @@ def api_empleados_crud(request):
         )
 
         for e in empleados:
-            e['pass'] = e.pop('pass_plain')
+            e['pass'] = '••••••••'
 
         return JsonResponse({
             'status': 'success',
@@ -1100,8 +1110,8 @@ def api_empleados_crud(request):
                     emp.nombre = nombre
                     emp.user = username_limpio
 
-                    if password:
-                        emp.pass_plain = password
+                    if password and password != '••••••••':
+                        emp.set_password(password)
 
                     emp.rol = rol
                     if rol == 'Administrador':
@@ -1111,7 +1121,7 @@ def api_empleados_crud(request):
                     u = User.objects.filter(username=username_viejo).first()
                     if u:
                         u.username = username_limpio
-                        if password:
+                        if password and password != '••••••••':
                             u.set_password(password)
                         if rol == 'Administrador':
                             u.is_active = True
@@ -1151,7 +1161,7 @@ def api_empleados_crud(request):
             nuevo_emp = Empleado.objects.create(
                 nombre=nombre,
                 user=username_limpio,
-                pass_plain=password,
+                password=password,  # Se cifra automáticamente en save()
                 rol=rol,
                 activo=True,
                 mostrar_en_login=True
@@ -1172,6 +1182,7 @@ def api_empleados_crud(request):
         'status': 'error',
         'message': 'Método no permitido.'
     }, status=405)
+
 
 
 # ========================================================
@@ -1583,8 +1594,6 @@ def cerrar_caja_api(request):
             estado__in=['ABIERTA', 'PAUSADA']
         ).order_by('-id').first()
 
-        # Respaldo multi-pestaña: si la cookie del navegador cambió al cerrar otro rol,
-        # buscamos la sesión activa correspondiente a la estación de Caja
         if not sesion and not solo_turno_operativo and rol_param not in ['Cocinero', 'Cocina', 'Mesero']:
             usuarios = _obtener_usuarios_todas_estaciones()
             sesion = CajaSesion.objects.filter(
@@ -1598,7 +1607,6 @@ def cerrar_caja_api(request):
                 'message': 'No tienes ninguna jornada activa. Primero presiona "Iniciar Turno".'
             }, status=404)
 
-        # Cierre individual para Cocina o Mesero
         if solo_turno_operativo or rol_param in ['Cocinero', 'Cocina', 'Mesero']:
             sesion.fecha_cierre = timezone.now()
             sesion.monto_cierre_sistema = 0
@@ -1612,7 +1620,6 @@ def cerrar_caja_api(request):
                 'message': 'Turno operativo finalizado correctamente.'
             })
 
-        # Cierre de Cajero: realiza cuadratura y cierra también las jornadas operativas abiertas
         b20 = max(0, int(data.get('b_20000', 0)))
         b10 = max(0, int(data.get('b_10000', 0)))
         b5 = max(0, int(data.get('b_5000', 0)))
@@ -1628,40 +1635,54 @@ def cerrar_caja_api(request):
             + (m500 * 500) + (m100 * 100) + (m50 * 50) + (m5 * 5) + (m1 * 1)
         )
 
-        ventas_sistema = sum(
-            Pedido.objects.filter(
-                creado_en__gte=sesion.fecha_apertura,
-                estado__in=['ENTREGADO', 'LISTO_ENTREGA', 'SERVIDO']
-            ).values_list('total', flat=True)
+        pedidos_turno = Pedido.objects.filter(
+            creado_en__gte=sesion.fecha_apertura,
+            estado__in=['ENTREGADO', 'LISTO_ENTREGA', 'SERVIDO']
         )
+
+        ventas_efectivo = pedidos_turno.filter(
+            metodo_pago='EFECTIVO'
+        ).aggregate(total=Sum('total'))['total'] or 0
+
+        ventas_otros = pedidos_turno.exclude(
+            metodo_pago='EFECTIVO'
+        ).aggregate(total=Sum('total'))['total'] or 0
 
         ahora = timezone.now()
-        sesion.fecha_cierre = ahora
-        sesion.monto_cierre_sistema = ventas_sistema
-        sesion.monto_cierre_real = total_contado
-        sesion.estado = 'CERRADA'
-        sesion.save()
 
-        # Cerrar también las sesiones abiertas de Cocina y Mesero al cerrar Caja
-        usuarios = _obtener_usuarios_todas_estaciones()
-        CajaSesion.objects.filter(
-            cajero__in=[usuarios['COCINA'], usuarios['MESERO']],
-            estado__in=['ABIERTA', 'PAUSADA']
-        ).update(fecha_cierre=ahora, estado='CERRADA')
+        with transaction.atomic():
+            sesion.fecha_cierre = ahora
+            sesion.monto_cierre_sistema = ventas_efectivo
+            sesion.monto_cierre_real = total_contado
+            sesion.estado = 'CERRADA'
+            sesion.save()
 
-        CuadraturaDetalle.objects.update_or_create(
-            sesion=sesion,
-            defaults={
-                'b_20000': b20, 'b_10000': b10, 'b_5000': b5, 'b_1000': b1,
-                'm_500': m500, 'm_100': m100, 'm_50': m50, 'm_5': m5, 'm_1': m1
-            }
-        )
+            usuarios = _obtener_usuarios_todas_estaciones()
+            CajaSesion.objects.filter(
+                cajero__in=[usuarios['COCINA'], usuarios['MESERO']],
+                estado__in=['ABIERTA', 'PAUSADA']
+            ).update(
+                fecha_cierre=ahora,
+                estado='CERRADA',
+                monto_cierre_sistema=0,
+                monto_cierre_real=0
+            )
 
-        diferencia = total_contado - (sesion.monto_apertura + ventas_sistema)
+            CuadraturaDetalle.objects.update_or_create(
+                sesion=sesion,
+                defaults={
+                    'b_20000': b20, 'b_10000': b10, 'b_5000': b5, 'b_1000': b1,
+                    'm_500': m500, 'm_100': m100, 'm_50': m50, 'm_5': m5, 'm_1': m1
+                }
+            )
+
+        diferencia = total_contado - (sesion.monto_apertura + ventas_efectivo)
 
         return JsonResponse({
             'status': 'success',
-            'sistema': ventas_sistema,
+            'sistema': ventas_efectivo,
+            'ventas_tarjeta': ventas_otros,
+            'ventas_totales': ventas_efectivo + ventas_otros,
             'contado': total_contado,
             'diferencia': diferencia
         })
@@ -1738,8 +1759,6 @@ def pausar_caja_api(request):
 # ========================================================
 @csrf_exempt
 def api_segmentacion_terminal(request):
-    from .models import SegmentacionTerminal
-
     if request.method == 'POST':
         try:
             data = json.loads(request.body)
@@ -1750,27 +1769,25 @@ def api_segmentacion_terminal(request):
                 return JsonResponse({'status': 'error', 'message': 'Debe seleccionar un usuario.'}, status=400)
 
             clave_terminal = f"USER_{usuario}"
-            obj, _ = SegmentacionTerminal.objects.get_or_create(
-                terminal=clave_terminal,
-                defaults={'categorias': 'comidarapida,bebestibles,souvenirs'}
-            )
-            obj.categorias = ','.join([str(c).strip().lower() for c in cats])
-            obj.save()
+            obj, _ = SegmentacionTerminal.objects.get_or_create(terminal=clave_terminal)
+
+            codigos_limpios = [str(c).strip().lower() for c in cats if str(c).strip()]
+            categorias_objs = Categoria.objects.filter(codigo__in=codigos_limpios)
+            obj.categorias.set(categorias_objs)
 
             return JsonResponse({
                 'status': 'success',
                 'usuario': usuario,
-                'categorias': [c for c in obj.categorias.split(',') if c]
+                'categorias': list(obj.categorias.values_list('codigo', flat=True))
             })
         except Exception as e:
             return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
-    # Si es GET, devolvemos el diccionario completo de todos los usuarios configurados
-    registros = SegmentacionTerminal.objects.filter(terminal__startswith='USER_')
+    registros = SegmentacionTerminal.objects.prefetch_related('categorias').filter(terminal__startswith='USER_')
     usuarios_map = {}
     for r in registros:
         uname = r.terminal.replace('USER_', '', 1)
-        usuarios_map[uname] = [c for c in r.categorias.split(',') if c]
+        usuarios_map[uname] = list(r.categorias.values_list('codigo', flat=True))
 
     return JsonResponse({
         'status': 'success',
