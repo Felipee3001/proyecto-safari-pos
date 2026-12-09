@@ -4,6 +4,28 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+def sincronizar_esquema_seguro(apps, schema_editor):
+    with schema_editor.connection.cursor() as cursor:
+        # 1. Revisar columnas de Safari_empleado
+        cursor.execute("SHOW COLUMNS FROM Safari_empleado;")
+        cols_empleado = {row[0] for row in cursor.fetchall()}
+
+        if 'pass_plain' in cols_empleado:
+            cursor.execute("ALTER TABLE Safari_empleado DROP COLUMN pass_plain;")
+
+        if 'password' not in cols_empleado:
+            cursor.execute(
+                "ALTER TABLE Safari_empleado ADD COLUMN password varchar(128) NOT NULL DEFAULT 'safari2026';"
+            )
+
+        # 2. Revisar columnas de Safari_segmentacionterminal
+        cursor.execute("SHOW COLUMNS FROM Safari_segmentacionterminal;")
+        cols_seg = {row[0] for row in cursor.fetchall()}
+
+        if 'categorias' in cols_seg:
+            cursor.execute("ALTER TABLE Safari_segmentacionterminal DROP COLUMN categorias;")
+
+
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -11,24 +33,31 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveField(
-            model_name='empleado',
-            name='pass_plain',
-        ),
-        migrations.AddField(
-            model_name='empleado',
-            name='password',
-            field=models.CharField(default='safari2026', max_length=128),
-            preserve_default=False,
+        migrations.SeparateDatabaseAndState(
+            state_operations=[
+                migrations.RemoveField(
+                    model_name='empleado',
+                    name='pass_plain',
+                ),
+                migrations.AddField(
+                    model_name='empleado',
+                    name='password',
+                    field=models.CharField(default='safari2026', max_length=128),
+                    preserve_default=False,
+                ),
+                migrations.RemoveField(
+                    model_name='segmentacionterminal',
+                    name='categorias',
+                ),
+            ],
+            database_operations=[
+                migrations.RunPython(sincronizar_esquema_seguro, migrations.RunPython.noop),
+            ],
         ),
         migrations.AlterField(
             model_name='detallepedido',
             name='categoria',
             field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.SET_NULL, to='Safari.categoria'),
-        ),
-        migrations.RemoveField(
-            model_name='segmentacionterminal',
-            name='categorias',
         ),
         migrations.AddField(
             model_name='segmentacionterminal',
