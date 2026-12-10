@@ -4,6 +4,7 @@ from datetime import datetime
 from functools import wraps
 from django.shortcuts import render, redirect
 from django.http import JsonResponse, HttpResponseForbidden
+from django.views.decorators.http import require_GET
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.core.cache import cache
 from django.contrib.auth import authenticate, login, logout
@@ -1712,38 +1713,22 @@ def _obtener_usuarios_todas_estaciones():
 
 
 def _obtener_usuario_jornada(request, rol_param=''):
-
-    """
-    Función auxiliar interna que determina qué instancia de usuario ('User') corresponde
-    a la estación operativa que solicita abrir, pausar o cerrar un turno.
-    """
-
-    usuarios = _obtener_usuarios_todas_estaciones()
-    rol_limpio = str(rol_param or request.session.get('usuario_rol', '')).strip()
-
-    if rol_limpio in ['Cocinero', 'Cocina']:
-        return usuarios['COCINA']
-    if rol_limpio == 'Mesero':
-        return usuarios['MESERO']
-
-    if request.user.is_authenticated and request.user.username not in ['cocina.safari', 'mesero.safari']:
-        return request.user
-    return usuarios['CAJA']
+    """Retorna el usuario autenticado actual para asociar el turno directamente a quien inició sesión."""
+    return request.user if request.user.is_authenticated else None
 
 
+@login_required
 @ensure_csrf_cookie
 def abrir_caja_api(request):
-        
     """
-    Endpoint POST para iniciar la jornada laboral ('CajaSesion' en estado 'ABIERTA').
-    Si inicia Caja o Administrador con monto de sencillo, habilita simultáneamente los turnos
-    de Caja, Cocina y Mesero; si inicia una estación operativa, abre solo su sesión individual.
+    Endpoint POST para iniciar la jornada laboral ('CajaSesion' en estado 'ABIERTA')
+    de forma individual para el usuario autenticado actual.
     """
-
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
     try:
+        _cerrar_turnos_vencidos_medianoche()
         data = json.loads(request.body) if request.body else {}
         monto_sencillo = int(data.get('monto_apertura', 0))
         rol_param = str(data.get('rol', '')).strip()
@@ -1751,86 +1736,52 @@ def abrir_caja_api(request):
         if monto_sencillo < 0:
             return JsonResponse({'status': 'error', 'message': 'El monto inicial no puede ser negativo.'}, status=400)
 
-        usuarios = _obtener_usuarios_todas_estaciones()
+        usuario_actual = request.user if request.user.is_authenticated else _obtener_usuario_jornada(request, rol_param)
+        monto_inicial = monto_sencillo if rol_param in ['', 'Cajero', 'Administrador'] else 0
 
-        # Si inicia Cajero/Admin, abre jornada para Caja, Cocina y Mesero simultáneamente
-        if rol_param in ['', 'Cajero', 'Administrador']:
-            sesion_caja = None
-            for clave, u_obj in usuarios.items():
-                activa = CajaSesion.objects.filter(
-                    cajero=u_obj,
-                    estado__in=['ABIERTA', 'PAUSADA']
-                ).order_by('-id').first()
-
-                if not activa:
-                    monto = monto_sencillo if clave == 'CAJA' else 0
-                    activa = CajaSesion.objects.create(
-                        cajero=u_obj,
-                        monto_apertura=monto,
-                        estado='ABIERTA'
-                    )
-                if clave == 'CAJA':
-                    sesion_caja = activa
-
-            return JsonResponse({
-                'status': 'success',
-                'sesion_id': sesion_caja.id if sesion_caja else None,
-                'message': 'Turno Iniciado para Caja, Cocina y Mesero.'
-            })
-
-        # Si inicia manualmente Cocina o Mesero por separado
-        usuario_estacion = _obtener_usuario_jornada(request, rol_param)
         activa = CajaSesion.objects.filter(
-            cajero=usuario_estacion,
+            cajero=usuario_actual,
             estado__in=['ABIERTA', 'PAUSADA']
         ).order_by('-id').first()
 
         if not activa:
             activa = CajaSesion.objects.create(
-                cajero=usuario_estacion,
-                monto_apertura=0,
+                cajero=usuario_actual,
+                monto_apertura=monto_inicial,
                 estado='ABIERTA'
             )
 
         return JsonResponse({
             'status': 'success',
             'sesion_id': activa.id,
-            'message': 'Turno Iniciado Con Éxito.'
+            'message': f'Turno Iniciado Con Éxito para {usuario_actual.username}.'
         })
 
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
 
+@login_required
 @ensure_csrf_cookie
 def cerrar_caja_api(request):
-
     """
-    Endpoint POST para finalizar turnos y ejecutar la cuadratura de caja mediante transacción atómica.
-    Para Cocina/Mesero cierra su turno individual; para Caja calcula el arqueo físico de billetes
-    y monedas, suma ventas en efectivo en SQL, registra 'CuadraturaDetalle' y cierra todas las sesiones.
+    Endpoint POST para finalizar el turno individual del usuario autenticado actual
+    y ejecutar la cuadratura de caja mediante transacción atómica cuando corresponde a Caja.
     """
-
     if request.method != 'POST':
         return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
     try:
+        _cerrar_turnos_vencidos_medianoche()
         data = json.loads(request.body) if request.body else {}
         rol_param = str(data.get('rol', '')).strip()
         solo_turno_operativo = bool(data.get('solo_turno_operativo', False))
-        usuario_estacion = _obtener_usuario_jornada(request, rol_param)
+        usuario_estacion = request.user if request.user.is_authenticated else _obtener_usuario_jornada(request, rol_param)
 
         sesion = CajaSesion.objects.filter(
             cajero=usuario_estacion,
             estado__in=['ABIERTA', 'PAUSADA']
         ).order_by('-id').first()
-
-        if not sesion and not solo_turno_operativo and rol_param not in ['Cocinero', 'Cocina', 'Mesero']:
-            usuarios = _obtener_usuarios_todas_estaciones()
-            sesion = CajaSesion.objects.filter(
-                cajero=usuarios['CAJA'],
-                estado__in=['ABIERTA', 'PAUSADA']
-            ).order_by('-id').first()
 
         if not sesion:
             return JsonResponse({
@@ -1838,6 +1789,7 @@ def cerrar_caja_api(request):
                 'message': 'No tienes ninguna jornada activa. Primero presiona "Iniciar Turno".'
             }, status=404)
 
+        # Cierre individual para Cocina o Mesero
         if solo_turno_operativo or rol_param in ['Cocinero', 'Cocina', 'Mesero']:
             sesion.fecha_cierre = timezone.now()
             sesion.monto_cierre_sistema = 0
@@ -1851,6 +1803,7 @@ def cerrar_caja_api(request):
                 'message': 'Turno operativo finalizado correctamente.'
             })
 
+        # Cierre individual de Caja con arqueo de efectivo
         b20 = max(0, int(data.get('b_20000', 0)))
         b10 = max(0, int(data.get('b_10000', 0)))
         b5 = max(0, int(data.get('b_5000', 0)))
@@ -1888,17 +1841,6 @@ def cerrar_caja_api(request):
             sesion.estado = 'CERRADA'
             sesion.save()
 
-            usuarios = _obtener_usuarios_todas_estaciones()
-            CajaSesion.objects.filter(
-                cajero__in=[usuarios['COCINA'], usuarios['MESERO']],
-                estado__in=['ABIERTA', 'PAUSADA']
-            ).update(
-                fecha_cierre=ahora,
-                estado='CERRADA',
-                monto_cierre_sistema=0,
-                monto_cierre_real=0
-            )
-
             CuadraturaDetalle.objects.update_or_create(
                 sesion=sesion,
                 defaults={
@@ -1935,33 +1877,20 @@ def _cerrar_turnos_vencidos_medianoche():
     )
 
 @login_required
+@require_GET
 def verificar_estado_caja_api(request):
-    _cerrar_turnos_vencidos_medianoche()
-    
     """
-    Endpoint GET que consulta si la estación actual tiene una jornada abierta o pausada,
+    Endpoint GET que consulta si el usuario actual tiene una jornada abierta o pausada,
     indicando al frontend si debe exigir la apertura de caja o mostrar la pantalla de pausa.
     """
+    _cerrar_turnos_vencidos_medianoche()
 
-    rol_param = str(request.GET.get('rol', '')).strip()
-    usuarios = _obtener_usuarios_todas_estaciones()
-
-    if rol_param in ['', 'Cajero', 'Administrador']:
-        usuario_estacion = usuarios.get('CAJA') or _obtener_usuario_jornada(request, rol_param)
-    else:
-        usuario_estacion = _obtener_usuario_jornada(request, rol_param)
+    usuario_actual = _obtener_usuario_jornada(request)
 
     sesion_actual = CajaSesion.objects.filter(
-        cajero=usuario_estacion,
+        cajero=usuario_actual,
         estado__in=['ABIERTA', 'PAUSADA']
     ).order_by('-id').first()
-
-    # Respaldo por si la sesión quedó vinculada al usuario autenticado actual
-    if not sesion_actual and request.user.is_authenticated:
-        sesion_actual = CajaSesion.objects.filter(
-            cajero=request.user,
-            estado__in=['ABIERTA', 'PAUSADA']
-        ).order_by('-id').first()
 
     return JsonResponse({
         'status': 'success',
