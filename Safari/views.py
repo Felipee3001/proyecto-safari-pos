@@ -1067,15 +1067,14 @@ def cambiar_estado_pedido_view(request, pedido_id):
 # ========================================================
 # 📊 API: DATOS COMPLETOS PARA PANEL ADMINISTRATIVO
 # ========================================================
+@rol_requerido(['Administrador'])
 @ensure_csrf_cookie
 def api_admin_datos(request):
-
     """
     Endpoint GET exclusivo para el Administrador que consolida toda la información del sistema.
-    Retorna empleados (sin exponer contraseñas), estado de turnos activos, catálogo de productos,
-    mapa de mesas, cuentas fiadas y configuración normalizada de segmentación por usuario.
+    Retorna empleados (sin exponer contraseñas), estado de turnos activos, catálogo de productos
+    (incluyendo ocultos/sin disponibilidad), mapa de mesas, cuentas fiadas y segmentación por usuario.
     """
-
     try:
         sesiones_activas = CajaSesion.objects.select_related('cajero').filter(estado__in=['ABIERTA', 'PAUSADA'])
         estado_turnos = {}
@@ -1103,7 +1102,8 @@ def api_admin_datos(request):
             e['en_turno'] = info_turno['en_turno']
             e['en_pausa'] = info_turno['en_pausa']
 
-        productos_qs = Producto.objects.select_related('categoria').filter(activo=True).order_by('id')
+        # Se traen TODOS (.all()) para que el Administrador pueda ver y reactivar los ocultos
+        productos_qs = Producto.objects.select_related('categoria').all().order_by('id')
         productos = []
         for p in productos_qs:
             productos.append({
@@ -1113,7 +1113,8 @@ def api_admin_datos(request):
                 'price': p.precio,
                 'precio': p.precio,
                 'categoria': p.categoria.codigo if p.categoria else 'comidarapida',
-                'tipo_elaboracion': p.tipo_elaboracion
+                'tipo_elaboracion': p.tipo_elaboracion,
+                'activo': p.activo
             })
 
         mesas = list(
@@ -1157,8 +1158,6 @@ def api_admin_datos(request):
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
 
-
-   
 # ========================================================
 # 👥 API: CREAR, MODIFICAR, HABILITAR Y VISIBILIDAD EN LOGIN
 # ========================================================
@@ -1386,53 +1385,49 @@ def api_empleados_crud(request):
 # ========================================================
 # 🍔 API: PRODUCTOS
 # ========================================================
-
+@rol_requerido(['Administrador'])
 @ensure_csrf_cookie
 def api_productos_crud(request):
-
     """
     Endpoint POST para administrar el catálogo de productos del parque.
     Permite crear, modificar, eliminar o activar/desactivar productos, asociándolos a su categoría
     normalizada y asignando automáticamente su estación de elaboración ('COCINA' o 'BARRA').
     """
+    if request.method != 'POST':
+        return JsonResponse({'status': 'error', 'message': 'Método no permitido.'}, status=405)
 
-    if request.method == 'POST':
+    try:
         data = json.loads(request.body)
         accion = data.get('accion', 'guardar')
         prod_id = data.get('id')
 
         if accion == 'eliminar' and prod_id:
             Producto.objects.filter(id=prod_id).delete()
-
             return JsonResponse({
                 'status': 'success',
                 'message': 'Producto eliminado.'
             })
 
-        if accion == 'toggle_activo' and prod_id:
-            prod = Producto.objects.filter(
-                id=prod_id
-            ).first()
-
+        if accion in ['toggle_activo', 'toggle_estado'] and prod_id:
+            prod = Producto.objects.filter(id=prod_id).first()
             if prod:
                 prod.activo = not prod.activo
                 prod.save()
-
                 return JsonResponse({
                     'status': 'success',
-                    'activo': prod.activo
+                    'activo': prod.activo,
+                    'message': f'Producto "{prod.nombre}" actualizado.'
                 })
+            return JsonResponse({'status': 'error', 'message': 'Producto no encontrado.'}, status=404)
 
         nombre = data.get('name', '').strip()
         precio = int(data.get('price', 0))
-        cat_codigo = data.get(
-            'categoria', 'comidarapida'
-        ).strip().lower()
+        cat_codigo = data.get('categoria', 'comidarapida').strip().lower()
 
-        cat_obj = Categoria.objects.filter(
-            codigo=cat_codigo
-        ).first()
+        if not nombre:
+            return JsonResponse({'status': 'error', 'message': 'El nombre del producto es obligatorio.'}, status=400)
 
+        cat_obj = Categoria.objects.filter(codigo=cat_codigo).first()
         if not cat_obj:
             cat_obj = Categoria.objects.create(
                 codigo=cat_codigo,
@@ -1441,27 +1436,18 @@ def api_productos_crud(request):
 
         elab = (
             'BARRA'
-            if cat_codigo in [
-                'souvenirs',
-                'bebestibles',
-                'barra',
-                'heladeria'
-            ]
+            if cat_codigo in ['souvenirs', 'bebestibles', 'barra', 'heladeria']
             else 'COCINA'
         )
 
         if prod_id:
-            prod = Producto.objects.filter(
-                id=prod_id
-            ).first()
-
+            prod = Producto.objects.filter(id=prod_id).first()
             if prod:
                 prod.nombre = nombre
                 prod.precio = precio
                 prod.categoria = cat_obj
                 prod.tipo_elaboracion = elab
                 prod.save()
-
                 return JsonResponse({
                     'status': 'success',
                     'id': prod.id
@@ -1479,6 +1465,10 @@ def api_productos_crud(request):
             'status': 'success',
             'id': nuevo_prod.id
         })
+
+    except Exception as e:
+        return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
+
 # ========================================================
 # 🍽️ API: MESAS
 # ========================================================

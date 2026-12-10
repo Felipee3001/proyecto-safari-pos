@@ -594,9 +594,16 @@
                 tbody.appendChild(tr);
             });
         }
-        // ========================================================
+                // ========================================================
         // 🍔 RENDERIZADOR DE INVENTARIO Y PRODUCTOS
         // ========================================================
+        function escaparHTMLAdmin(texto) {
+            if (!texto) return '';
+            return String(texto).replace(/[&<>"']/g, function(m) {
+                return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;' }[m];
+            });
+        }
+
         function renderProductosAdmin() {
             var etiquetasMap = {
                 'comidarapida': { texto: '🍔 Comida Rápida', color: '#27AE60' },
@@ -673,26 +680,61 @@
             filtrados.forEach(function(prod, index) {
                 var catProd = (prod.categoria || '').toLowerCase().trim();
                 var infoCat = etiquetasMap[catProd] || { texto: catProd.toUpperCase(), color: '#34495E' };
-                var nombreItem = prod.nombre || prod.name || 'Sin Nombre';
+                var nombreItem = escaparHTMLAdmin(prod.nombre || prod.name || 'Sin Nombre');
+                var esActivo = prod.activo !== false;
+
+                var badgeOculto = esActivo
+                    ? ''
+                    : '<span style="font-size: 10px; font-weight: 800; color: #C0392B; background: #FEF2F2; border: 1px solid #FECACA; padding: 2px 6px; border-radius: 4px; margin-left: 4px;">SIN DISPONIBILIDAD</span>';
 
                 var card = document.createElement('div');
-                card.style.cssText = 'background: #FFFFFF; border: 1px solid #E2E8F0; border-left: 5px solid ' + infoCat.color + '; border-radius: 10px; padding: 8px 12px; box-shadow: 0 3px 8px rgba(0,0,0,0.05); display: flex; flex-direction: column; justify-content: space-between; gap: 4px;';
+                card.style.cssText = 'background: ' + (esActivo ? '#FFFFFF' : '#F8FAFC') + '; border: 1px solid #E2E8F0; border-left: 5px solid ' + (esActivo ? infoCat.color : '#94A3B8') + '; border-radius: 10px; padding: 8px 12px; box-shadow: 0 3px 8px rgba(0,0,0,0.05); display: flex; flex-direction: column; justify-content: space-between; gap: 4px; opacity: ' + (esActivo ? '1' : '0.78') + ';';
                 card.innerHTML =
                     '<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 6px;">' +
-                        '<span style="font-size: 11px; font-weight: 800; color: #64748B; background: #F1F5F9; padding: 2px 7px; border-radius: 5px;">#' + (index + 1) + '</span>' +
+                        '<div>' +
+                            '<span style="font-size: 11px; font-weight: 800; color: #64748B; background: #F1F5F9; padding: 2px 7px; border-radius: 5px;">#' + (index + 1) + '</span>' +
+                            badgeOculto +
+                        '</div>' +
                         '<span style="font-size: 11px; font-weight: 700; color: ' + infoCat.color + ';">' + infoCat.texto + '</span>' +
                     '</div>' +
                     '<div style="font-weight: 800; font-size: 14px; color: #1E293B; line-height: 1.25;">' + nombreItem + '</div>' +
                     '<div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid #F1F5F9; padding-top: 6px; margin-top: 2px;">' +
                         '<span style="font-weight: 900; font-size: 16px; color: #198647;">$' + Number(prod.price).toLocaleString('es-CL') + '</span>' +
-                        '<div style="display: flex; gap: 6px;">' +
-                            '<button type="button" onclick="cargarProductoEnFormulario(' + prod.id + ')" style="background: #0db6d4; color: white; border: none; padding: 5px 9px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;">✏️ Editar</button>' +
-                            '<button type="button" onclick="eliminarProductoLocal(' + prod.id + ')" style="background: #C0392B; color: white; border: none; padding: 5px 9px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;">🗑️ Borrar</button>' +
+                        '<div style="display: flex; gap: 5px;">' +
+                            '<button type="button" onclick="toggleOcultarProducto(' + prod.id + ')" style="background: ' + (esActivo ? '#F39C12' : '#27AE60') + '; color: white; border: none; padding: 5px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;">' + (esActivo ? '🙈 Ocultar' : '👁️ Mostrar') + '</button>' +
+                            '<button type="button" onclick="cargarProductoEnFormulario(' + prod.id + ')" style="background: #0db6d4; color: white; border: none; padding: 5px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;">✏️ Editar</button>' +
+                            '<button type="button" onclick="eliminarProductoLocal(' + prod.id + ')" style="background: #C0392B; color: white; border: none; padding: 5px 8px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;">🗑️ Borrar</button>' +
                         '</div>' +
                     '</div>';
                 grid.appendChild(card);
             });
         }
+
+        async function toggleOcultarProducto(idProducto) {
+            try {
+                const res = await fetch('/api/admin/productos/', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        accion: 'toggle_estado',
+                        id: idProducto
+                    })
+                });
+                const data = await res.json();
+                if (data.status === 'success') {
+                    // Actualizar estado en memoria y recargar datos del servidor
+                    const item = catalogoMaestro.find(p => Number(p.id) === Number(idProducto));
+                    if (item) item.activo = data.activo;
+                    renderProductosAdmin();
+                    if (typeof cargarDatosDesdeServidor === 'function') cargarDatosDesdeServidor();
+                } else {
+                    alert('❌ ' + (data.message || 'No se pudo cambiar la disponibilidad del producto.'));
+                }
+            } catch (err) {
+                alert('❌ Error de conexión al actualizar disponibilidad.');
+            }
+        }
+
         // ========================================================
         // 🍽️ RENDERIZADOR DE MESAS DEL PARQUE
         // ========================================================
