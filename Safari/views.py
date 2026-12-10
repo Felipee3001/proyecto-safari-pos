@@ -1920,9 +1920,23 @@ def cerrar_caja_api(request):
 
     except Exception as e:
         return JsonResponse({'status': 'error', 'message': str(e)}, status=500)
-    
-@ensure_csrf_cookie
+
+def _cerrar_turnos_vencidos_medianoche():
+    """Cierra automáticamente cualquier jornada que haya quedado abierta de un día anterior (pasadas las 00:00 hrs)."""
+    ahora_local = localtime(timezone.now())
+    inicio_hoy = ahora_local.replace(hour=0, minute=0, second=0, microsecond=0)
+
+    CajaSesion.objects.filter(
+        estado__in=['ABIERTA', 'PAUSADA'],
+        fecha_apertura__lt=inicio_hoy
+    ).update(
+        fecha_cierre=inicio_hoy,
+        estado='CERRADA'
+    )
+
+@login_required
 def verificar_estado_caja_api(request):
+    _cerrar_turnos_vencidos_medianoche()
     
     """
     Endpoint GET que consulta si la estación actual tiene una jornada abierta o pausada,
