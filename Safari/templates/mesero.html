@@ -215,6 +215,13 @@
 
     <script>
 
+        function escaparHTML(str) {
+            if (!str) return '';
+            return String(str).replace(/[&<>"']/g, m => ({
+                '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#039;'
+            })[m]);
+        }
+
         // 🔒 Interceptor automático de CSRF Token para todas las peticiones fetch
         function getCookie(name) {
             let cookieValue = null;
