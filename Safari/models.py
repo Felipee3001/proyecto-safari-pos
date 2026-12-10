@@ -111,6 +111,11 @@ class CuentaFiado(models.Model):
 
 
 class Pedido(models.Model):
+    """
+    Representa una orden de venta o comanda registrada en el punto de venta.
+    Almacena su trazabilidad (sesión de caja, empleado que la tomó, fecha/hora),
+    modalidad de entrega, método de pago y estados independientes de cocina y barra.
+    """
     ESTADO_CHOICES = [
         ('PENDIENTE', 'Pendiente'),
         ('PREPARACION', 'En Preparación'),

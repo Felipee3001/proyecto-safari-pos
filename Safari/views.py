@@ -636,15 +636,14 @@ def api_estado_general(request):
 # ========================================================
 # 📥 4. APIS OPERATIVAS DE CONTROL TRANSACCIONAL
 # ========================================================
+@login_required
 @ensure_csrf_cookie
 def guardar_pedido_view(request):
-
     """
     Endpoint POST para registrar un nuevo pedido desde Caja o Mesero.
     Recibe en JSON los productos, total, mesa, modalidad ('MESA'/'MESON') y método de pago.
-    Agrupa ítems duplicados, asigna estación ('COCINA'/'BARRA'), ocupa la mesa y retorna el ticket.
+    Agrupa ítems duplicados, asigna estación ('COCINA'/'BARRA'), vincula auditoría (empleado/turno) y retorna el ticket.
     """
-
     if request.method != 'POST':
         return JsonResponse({
             'status': 'error',
@@ -681,6 +680,16 @@ def guardar_pedido_view(request):
                 'message': 'El carrito está vacío.'
             }, status=400)
 
+        # Auditoría: identificar empleado conectado y su sesión de turno activa
+        empleado_actual = Empleado.objects.filter(
+            user__iexact=request.user.username
+        ).first() if request.user.is_authenticated else None
+
+        sesion_activa = CajaSesion.objects.filter(
+            cajero=request.user,
+            estado__in=['ABIERTA', 'PAUSADA']
+        ).order_by('-id').first() if request.user.is_authenticated else None
+
         mesa_db = None
 
         if modalidad == 'MESA' and numero_mesa:
@@ -709,6 +718,8 @@ def guardar_pedido_view(request):
 
         nuevo_pedido = Pedido.objects.create(
             numero_ticket=ultimo_ticket + 1,
+            caja_sesion=sesion_activa,
+            tomado_por=empleado_actual,
             mesa=mesa_db,
             mesa_numero=numero_mesa,
             modalidad_entrega=modalidad,
