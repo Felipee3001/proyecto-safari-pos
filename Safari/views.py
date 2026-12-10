@@ -632,7 +632,6 @@ def api_estado_general(request):
             'linea': traceback.format_exc()
         }, status=500)
 
-    
 # ========================================================
 # 📥 4. APIS OPERATIVAS DE CONTROL TRANSACCIONAL
 # ========================================================
@@ -783,9 +782,16 @@ def guardar_pedido_view(request):
                     defaults={'nombre': cat_codigo.capitalize()}
                 )
 
-            # Si es para MESA, todo va a COCINA excepto 'souvenirs'
+            # Si es para MESA, va a BARRA si es souvenir o si en BD está marcado como BARRA (excepto bebestibles de mesa)
+            es_souvenir = (
+                'souvenir' in cat_codigo
+                or 'llavero' in nombre_buscar.lower()
+                or 'peluche' in nombre_buscar.lower()
+                or (producto_db and producto_db.tipo_elaboracion == 'BARRA' and 'bebestible' not in cat_codigo)
+            )
+
             if modalidad == 'MESA':
-                tipo_elab = 'BARRA' if cat_codigo == 'souvenirs' else 'COCINA'
+                tipo_elab = 'BARRA' if es_souvenir else 'COCINA'
             else:
                 tipo_elab = 'BARRA'
 
