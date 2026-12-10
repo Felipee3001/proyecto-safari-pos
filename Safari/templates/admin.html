@@ -712,17 +712,23 @@
 
         async function toggleOcultarProducto(idProducto) {
             try {
-                const res = await fetch('/api/admin/productos/', {
+                // Obtiene el token CSRF de la cookie o del input oculto
+                const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value ||
+                    (document.cookie.match(/csrftoken=([^;]+)/) || [])[1] || '';
+
+                const res = await fetch('/api/productos/', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-CSRFToken': csrfToken
+                    },
                     body: JSON.stringify({
-                        accion: 'toggle_estado',
+                        accion: 'toggle_activo',
                         id: idProducto
                     })
                 });
                 const data = await res.json();
                 if (data.status === 'success') {
-                    // Actualizar estado en memoria y recargar datos del servidor
                     const item = catalogoMaestro.find(p => Number(p.id) === Number(idProducto));
                     if (item) item.activo = data.activo;
                     renderProductosAdmin();
