@@ -642,7 +642,8 @@ def guardar_pedido_view(request):
     """
     Endpoint POST para registrar un nuevo pedido desde Caja o Mesero.
     Recibe en JSON los productos, total, mesa, modalidad ('MESA'/'MESON') y método de pago.
-    Agrupa ítems duplicados, asigna estación ('COCINA'/'BARRA'), vincula auditoría (empleado/turno) y retorna el ticket.
+    Valida disponibilidad de la mesa, agrupa ítems duplicados, asigna estación ('COCINA'/'BARRA'),
+    vincula auditoría (empleado/turno) y retorna el ticket.
     """
     if request.method != 'POST':
         return JsonResponse({
@@ -703,6 +704,13 @@ def guardar_pedido_view(request):
                 ).first()
 
             if mesa_db:
+                # Bloqueo si la mesa ya está ocupada (en consumo)
+                if mesa_db.estado == 'OCUPADA' and not data.get('confirmar_mesa_ocupada', False):
+                    return JsonResponse({
+                        'status': 'mesa_ocupada',
+                        'message': f'⚠️ La Mesa {mesa_db.numero} ya se encuentra OCUPADA (En Consumo). Debe liberarla primero desde el Monitor de Mesas o Terminal de Meseros antes de asignar un nuevo pedido.'
+                    }, status=409)
+
                 mesa_db.estado = 'OCUPADA'
                 mesa_db.save()
                 numero_mesa = mesa_db.numero

@@ -1021,7 +1021,7 @@
             }
         }
 
-        // ========================================================
+                // ========================================================
         // 💸 ENVIAR Y GUARDAR PEDIDO REAL EN EL BACKEND (MYSQL)
         // ========================================================
         async function procesarVentaWebSocket(event) {
@@ -1102,6 +1102,8 @@
                     if (typeof sincronizarEstadoDesdeBackend === 'function') {
                         await sincronizarEstadoDesdeBackend();
                     }
+                } else if (data.status === 'mesa_ocupada') {
+                    mostrarAlertaModal(data.message, "alerta");
                 } else {
                     mostrarAlertaModal("⚠️ Error del servidor: " + data.message, "alerta");
                 }
