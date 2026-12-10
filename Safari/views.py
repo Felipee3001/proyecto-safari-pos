@@ -334,14 +334,13 @@ def mesas_view(request):
 # ========================================================
 # 🔄 3. API: ESTADO GENERAL
 # ========================================================
+@login_required
 def api_estado_general(request):
-    
     """
     Endpoint GET de sincronización en tiempo real para Caja, Cocina, Barra y Meseros.
     Retorna en JSON: productos activos (filtrados por segmentación de usuario), estado actualizado
-    de mesas ocupadas/disponibles y listas de pedidos clasificadas por estación y estado operativo.
+    de mesas ocupadas/disponibles y listas de pedidos clasificadas por estación (COCINA/BARRA) y estado.
     """
-
     try:
         mesas = list(
             Mesa.objects.all().values('id', 'numero')
@@ -387,10 +386,10 @@ def api_estado_general(request):
 
         mesas_ocupadas = list(mesas_con_pedidos_activos)
 
-        # 1. PEDIDOS EN PREPARACIÓN (COCINA Y BARRA) - Orden ascendente
+        # 1. PEDIDOS EN PREPARACIÓN (COCINA Y BARRA)
         pedidos_activos_qs = Pedido.objects.filter(
-            estado__in=['PENDIENTE', 'PREPARACION']
-        ).prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
+            Q(estado__in=['PENDIENTE', 'PREPARACION']) | Q(estado_barra='PENDIENTE')
+        ).exclude(estado='CANCELADO').prefetch_related('detalles__categoria').order_by('numero_ticket', 'id')
 
         pedidos_cocina = []
         pedidos_barra = []
@@ -401,20 +400,28 @@ def api_estado_general(request):
 
             for d in ped.detalles.all():
                 cat_det = str(d.categoria.codigo if d.categoria else '').strip().lower()
+                nombre_det = str(d.nombre_producto or 'Producto').strip()
                 item_data = {
                     'cantidad': int(d.cantidad or 1),
-                    'nombre': str(d.nombre_producto or 'Producto').strip(),
+                    'nombre': nombre_det,
                     'precio': int(d.precio_unitario or 0),
                     'subtotal': int(d.subtotal or 0)
                 }
 
-                # Solo souvenirs o pedidos de MESÓN van a Barra; todo lo de MESA va a Cocina
-                if ped.modalidad_entrega == 'MESON' or cat_det == 'souvenirs':
+                es_para_barra = (
+                    ped.modalidad_entrega == 'MESON'
+                    or d.tipo_elaboracion == 'BARRA'
+                    or 'souvenir' in cat_det
+                    or 'llavero' in nombre_det.lower()
+                    or 'peluche' in nombre_det.lower()
+                )
+
+                if es_para_barra:
                     items_barra.append(item_data)
                 else:
                     items_cocina.append(item_data)
 
-            if items_cocina and ped.estado_cocina != 'LISTO' and ped.modalidad_entrega == 'MESA':
+            if items_cocina and ped.estado_cocina not in ['LISTO', 'NO_APLICA'] and ped.modalidad_entrega == 'MESA':
                 pedidos_cocina.append({
                     'id': ped.id,
                     'numero_ticket': ped.numero_ticket,
@@ -425,7 +432,7 @@ def api_estado_general(request):
                     'items': items_cocina
                 })
 
-            if items_barra and ped.estado_barra != 'LISTO':
+            if items_barra and ped.estado_barra not in ['LISTO', 'NO_APLICA']:
                 pedidos_barra.append({
                     'id': ped.id,
                     'numero_ticket': ped.numero_ticket,
@@ -435,7 +442,13 @@ def api_estado_general(request):
                     'observaciones': ped.observaciones,
                     'items': items_barra
                 })
-                        # 2. ENTREGADOS A MESERO (En camino a la mesa) - Orden ascendente
+        # Función auxiliar para filtrar solo ítems de Cocina
+        def _es_item_cocina(det):
+            c = str(det.categoria.codigo if det.categoria else '').strip().lower()
+            n = str(det.nombre_producto or '').lower()
+            return not (det.tipo_elaboracion == 'BARRA' or 'souvenir' in c or 'llavero' in n or 'peluche' in n)
+
+        # 2. ENTREGADOS A MESERO (En camino a la mesa) - Orden ascendente
         pedidos_en_mesero_qs = Pedido.objects.filter(
             Q(estado='LISTO_ENTREGA') | Q(estado_cocina='LISTO', estado__in=['PENDIENTE', 'PREPARACION']),
             modalidad_entrega='MESA'
@@ -449,7 +462,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
+                if _es_item_cocina(d)
             ]
             if items_coc:
                 pedidos_cocina_mesero.append({
@@ -475,7 +488,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
+                if _es_item_cocina(d)
             ]
             if items_coc:
                 pedidos_cocina_servidos.append({
@@ -505,7 +518,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
+                if _es_item_cocina(d)
             ]
             if items_coc:
                 pedidos_cocina_finalizados.append({
@@ -531,7 +544,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if ped.modalidad_entrega == 'MESON' or str(d.categoria.codigo if d.categoria else '').strip().lower() == 'souvenirs'
+                if ped.modalidad_entrega == 'MESON' or not _es_item_cocina(d)
             ]
             if items_bar:
                 pedidos_barra_finalizados.append({
@@ -542,7 +555,6 @@ def api_estado_general(request):
                     'observaciones': ped.observaciones,
                     'items': items_bar
                 })
-
         # 4. CATEGORÍA 1 MESERO: PEDIDOS LISTOS PARA RETIRAR - Orden ascendente
         pedidos_para_mesero_qs = Pedido.objects.filter(
             estado='LISTO_ENTREGA',
@@ -568,7 +580,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
+                if _es_item_cocina(d)
             ]
 
             identificador_mesa = str(ped.mesa_numero or '').strip()
@@ -598,7 +610,7 @@ def api_estado_general(request):
                     'nombre': str(d.nombre_producto or 'Producto').strip()
                 }
                 for d in ped.detalles.all()
-                if str(d.categoria.codigo if d.categoria else '').strip().lower() != 'souvenirs'
+                if _es_item_cocina(d)
             ]
             if items_consumo:
                 pedidos_mesero_consumo.append({
