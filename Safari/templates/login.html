@@ -90,9 +90,37 @@
         </div>
     </div>
 
+    <!-- BANNER DE INICIO DE SESIÓN EN CURSO -->
+    <div id="banner-iniciando-sesion" style="display: none; position: fixed; inset: 0; background: rgba(15, 23, 42, 0.78); backdrop-filter: blur(5px); z-index: 99999; align-items: center; justify-content: center; padding: 20px;">
+        <div style="background: #FFFFFF; border-radius: 18px; width: 100%; max-width: 380px; padding: 28px 24px; text-align: center; box-shadow: 0 20px 40px rgba(0,0,0,0.4); border-top: 6px solid #27AE60;">
+            <div style="font-size: 42px; margin-bottom: 10px;">🦁</div>
+            <h3 style="margin: 0 0 8px 0; font-size: 19px; font-weight: 800; color: #1E293B;">
+                Iniciando sesión con:
+            </h3>
+            <p id="texto-usuario-iniciando" style="margin: 0 0 14px 0; font-size: 17px; font-weight: 800; color: #27AE60;">
+                Usuario
+            </p>
+            <p style="margin: 0; font-size: 13px; color: #64748B; font-weight: 600;">
+                Validando credenciales y redirigiendo a su terminal...
+            </p>
+        </div>
+    </div>
+
     <script>
+        // Mapa automático de username -> Nombre real (desde los atributos data-user de las tarjetas)
+        const mapaNombresEmpleados = {};
 
         document.addEventListener("DOMContentLoaded", function () {
+            // 1. Llenar mapa de nombres reales desde las tarjetas de empleados
+            document.querySelectorAll("[data-user]").forEach(el => {
+                const u = (el.getAttribute("data-user") || "").trim().toLowerCase();
+                const nombreTexto = el.innerText.replace(/\s+/g, " ").trim();
+                if (u && nombreTexto) {
+                    mapaNombresEmpleados[u] = nombreTexto;
+                }
+            });
+
+            // 2. Control de bloqueo por 3 intentos fallidos
             let segundosRestantes = parseInt("{{ segundos_bloqueo|default:0 }}", 10);
             const usuarioBloqueado = "{{ usuario_bloqueado|escapejs }}";
 
@@ -100,12 +128,11 @@
                 const inputUser = document.getElementById("username");
                 const inputPass = document.getElementById("password");
                 const btnSubmit = document.querySelector("#login-local-form button[type='submit']");
-            
+
                 if (usuarioBloqueado && inputUser) {
                     inputUser.value = usuarioBloqueado;
                 }
-            
-                // Bloquear escritura y envío
+
                 if (inputUser) inputUser.disabled = true;
                 if (inputPass) inputPass.disabled = true;
                 if (btnSubmit) {
@@ -114,7 +141,7 @@
                     btnSubmit.style.cursor = "not-allowed";
                     btnSubmit.textContent = `🔒 Bloqueado (${segundosRestantes}s)`;
                 }
-            
+
                 const intervalo = setInterval(() => {
                     segundosRestantes--;
                     if (segundosRestantes > 0) {
@@ -139,7 +166,7 @@
                 }, 1000);
             }
         });
-        
+
         function cargarCredencialesDesdeTarjeta(elemento) {
             var user = elemento.getAttribute('data-user') || '';
             var pass = elemento.getAttribute('data-pass') || '';
@@ -174,8 +201,9 @@
             }
         }
 
-        // Validación de seguridad antes de enviar el formulario a Django
+        // Validación de seguridad y muestra de cartel "Iniciando sesión con..." antes de enviar
         function validarFormularioLogin(event) {
+            var inputUser = document.getElementById('username');
             var inputPass = document.getElementById('password');
             var regexPermitidos = /^[a-zA-Z0-9_.\-@]+$/;
 
@@ -185,6 +213,18 @@
                 inputPass.focus();
                 return false;
             }
+
+            // Mostrar cartel con el nombre real del usuario
+            var userVal = (inputUser.value || '').trim().toLowerCase();
+            var nombreMostrar = mapaNombresEmpleados[userVal] || userVal;
+            var banner = document.getElementById('banner-iniciando-sesion');
+            var textoUsuario = document.getElementById('texto-usuario-iniciando');
+
+            if (banner && textoUsuario) {
+                textoUsuario.textContent = nombreMostrar;
+                banner.style.display = 'flex';
+            }
+
             return true;
         }
     </script>
